@@ -85,3 +85,6 @@ X_SUSPEND_CAPPED = _int("OW_X_SUSPEND_CAPPED", 6)  # suspend a query that hit th
 X_SUSPEND_WINDOW = _int("OW_X_SUSPEND_WINDOW", 8)  # ... of its last 8 calls: it's too broad
 X_SPIKE_MIN = _int("OW_X_SPIKE_MIN", 8)  # complaints in the last hour before it can be a spike
 X_SPIKE_RATIO = _float("OW_X_SPIKE_RATIO", 3.0)  # ... and at least this many times the usual hourly rate
+# Operator-only: show matching posts' text on the dashboard. Set it only in your local .env, never on the
+# public deployment (posts by individual users are not shown publicly; see the X use-case description).
+SHOW_POSTS = os.environ.get("OW_SHOW_POSTS") == "1"

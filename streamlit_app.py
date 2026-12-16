@@ -26,6 +26,9 @@ from outagewatch.db import engine, init_db, utcnow  # noqa: E402
 
 PHT = timedelta(hours=8)
 REFRESH_S = 60
+# The `rails` in targets.yaml are not yet checked against the official participant lists; never show
+# unverified participation claims about named institutions on a public page.
+RAILS_VERIFIED = False
 EVERY_MIN = 15  # collector schedule (.github/workflows/collect.yml)
 STALE_MIN = 30  # warn if the collector hasn't finished a run for this long
 
@@ -125,7 +128,7 @@ def live():
         icon, label, _ = STATUS[key]
         rows.append({
             "Status": f"{icon} {label}", "Institution": e.name, "Type": e.kind,
-            "Rails": e.rails.replace(",", ", "),
+            **({"Rails": e.rails.replace(",", ", ")} if RAILS_VERIFIED else {}),
             "Checks": " · ".join(f"{r.label}: {r.state}" + (f" ({r.latency_ms} ms)" if r.latency_ms else "")
                                  for r in mine.itertuples()),
             "Last checked": pht(mine.ts.max()) if not mine.empty else "",
@@ -245,6 +248,39 @@ def x_section(now):
     st.altair_chart(chart, width="stretch")
     with st.expander("Table view"):
         st.dataframe(hourly.sort_values("hour (PHT)", ascending=False), hide_index=True, width="stretch")
+    x_context(now)
+
+
+def x_context(now):
+    """What the complaints are about: aggregate themes per search + a link to see them on X itself."""
+    from sqlalchemy.orm import Session
+    from outagewatch import xsearch
+    with Session(_engine()) as s:
+        queries = {qq.key: qq for qq in xsearch.load_queries(s) if qq.kind == "complaint"}
+    posts = q("""SELECT p.query_key, p.created_at, p.text, e.name AS institution FROM x_post p
+                 LEFT JOIN entity e ON e.id = p.entity_id
+                 WHERE p.kind = 'complaint' AND p.created_at >= :since""", since=now - timedelta(hours=24))
+    rows = []
+    for key, g in posts.groupby("query_key"):
+        last_hour = g[pd.to_datetime(g.created_at) >= now - timedelta(hours=1)]
+        rows.append({
+            "Search": key,
+            "Institution": g.institution.dropna().iloc[0] if g.institution.notna().any() else "all (rail-wide)",
+            "Last hour": len(last_hour), "Last 24h": len(g),
+            "Mostly about": ", ".join(f"{k} ({n})" for k, n in xsearch.themes(list(g.text))) or "-",
+            "See posts": xsearch.web_search_url(queries[key].text) if key in queries else None,
+        })
+    if rows:
+        st.markdown("**What the complaints are about (last 24 hours)**")
+        st.dataframe(pd.DataFrame(rows).sort_values("Last hour", ascending=False), hide_index=True, width="stretch",
+                     column_config={"See posts": st.column_config.LinkColumn(display_text="open on X")})
+        st.caption("Themes are counted across all matching posts. The link opens the same search on X, "
+                   "where the posts are shown by X itself.")
+    if config.SHOW_POSTS and not posts.empty:  # operator-only (local .env); never on the public app
+        with st.expander("🔒 Matching posts (operator view, this computer only)"):
+            v = posts.sort_values("created_at", ascending=False).copy()
+            v["time (PHT)"] = v.created_at.map(pht)
+            st.dataframe(v[["time (PHT)", "query_key", "text"]], hide_index=True, width="stretch")
 
 
 live()

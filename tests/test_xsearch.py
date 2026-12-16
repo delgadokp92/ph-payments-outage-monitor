@@ -179,6 +179,7 @@ def test_complaint_spike_is_suspected_only(xenv, monkeypatch):
     with session(db) as s:
         inc = s.scalars(select(Incident)).one()
         assert inc.status == "suspected" and "complaints on X" in inc.summary
+        assert "mostly about: down / error" in inc.summary  # aggregate context, no post text
 
 
 def test_plan_never_calls_x(xenv):

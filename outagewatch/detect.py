@@ -93,6 +93,14 @@ def update_incidents(s: Session, run: Run) -> None:
 
         spike = complaint_spike(s, ent.id, now)
         spike_note = f"{spike} complaints on X in the last hour (well above usual)"
+        if spike:
+            from .xsearch import themes
+            texts = list(s.scalars(select(XPost.text).where(
+                XPost.entity_id == ent.id, XPost.kind == "complaint",
+                XPost.created_at >= now - timedelta(hours=1))))
+            about = themes(texts)
+            if about:
+                spike_note += ", mostly about: " + ", ".join(f"{k} ({n})" for k, n in about)
         if down_notes:
             status = "confirmed" if (advs or spike) else "suspected"
             summary = "Not reachable from the monitor - " + "; ".join(down_notes)

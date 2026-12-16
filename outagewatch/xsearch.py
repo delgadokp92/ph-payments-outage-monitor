@@ -14,6 +14,7 @@ Guards, in the order they apply:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -31,6 +32,33 @@ SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
 USERS_URL = "https://api.x.com/2/users/by"
 MAX_QUERY_LEN = 512  # X's limit for recent search on self-serve access; check the console if it changes
 PHT = timedelta(hours=8)
+
+# What complaints are about, counted across posts (aggregate context, never individual posts).
+THEMES = {
+    "login / access": re.compile(r"log ?in|sign ?in|makapasok|ma-?access|otp|locked", re.I),
+    "money pending / deducted": re.compile(r"pending|deduct|nawala|refund|revers|hindi (pumasok|dumating)|not (received|credited)", re.I),
+    "slow / loading": re.compile(r"slow|bagal|tagal|lag\b|loading|stuck|hang", re.I),
+    "down / error": re.compile(r"\bdown\b|error|offline|not working|ayaw gumana|maintenance", re.I),
+    "InstaPay": re.compile(r"insta\s?pay", re.I),
+    "PESONet": re.compile(r"peso\s?net", re.I),
+    "QR Ph / QR": re.compile(r"\bqr\b", re.I),
+    "transfers / send money": re.compile(r"transfer|send money|padala", re.I),
+    "app": re.compile(r"\bapp\b", re.I),
+    "cards / ATM": re.compile(r"\bcard|\batm\b", re.I),
+}
+
+
+def themes(texts: list[str], top: int = 3) -> list[tuple[str, int]]:
+    counts = {k: sum(1 for t in texts if rx.search(t)) for k, rx in THEMES.items()}
+    return sorted(((k, n) for k, n in counts.items() if n), key=lambda kv: -kv[1])[:top]
+
+
+def web_search_url(query: str) -> str:
+    """Link to the same search on x.com (Latest tab). x.com spells some operators differently."""
+    from urllib.parse import quote
+    q = (query.replace("-is:retweet", "-filter:retweets").replace("-is:reply", "-filter:replies")
+         .replace("-has:links", "-filter:links"))
+    return f"https://x.com/search?q={quote(q)}&f=live"
 
 
 @dataclass
