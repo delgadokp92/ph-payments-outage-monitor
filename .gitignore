@@ -13,3 +13,4 @@ X-app-keys.txt
 *.key
 *secret*
 !.streamlit/secrets.toml.example
+.neon

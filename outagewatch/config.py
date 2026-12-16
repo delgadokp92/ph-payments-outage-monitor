@@ -32,7 +32,10 @@ if not os.environ.get("OW_NO_DOTENV"):
 
 # Postgres in production (e.g. postgresql+psycopg://user:pass@host/db). A local SQLite file is
 # the default so development and tests need no server.
-DATABASE_URL = os.environ.get("OW_DATABASE_URL") or f"sqlite:///{ROOT / 'data' / 'outagewatch.db'}"
+# OW_DATABASE_URL wins; otherwise the variables `neon init` writes to .env (direct connection preferred:
+# psycopg 3 prepares repeated statements, which a transaction-mode pooler can break).
+DATABASE_URL = (os.environ.get("OW_DATABASE_URL") or os.environ.get("DATABASE_URL_UNPOOLED")
+                or os.environ.get("DATABASE_URL") or f"sqlite:///{ROOT / 'data' / 'outagewatch.db'}")
 for _prefix in ("postgresql://", "postgres://"):  # providers hand out these; we ship psycopg 3
     if DATABASE_URL.startswith(_prefix):
         DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.removeprefix(_prefix)

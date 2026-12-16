@@ -4,3 +4,5 @@ import os
 os.environ["OW_NO_DOTENV"] = "1"
 os.environ["OW_X_MODE"] = "off"
 os.environ.pop("OW_X_BEARER_TOKEN", None)
+for _k in ("OW_DATABASE_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED"):
+    os.environ.pop(_k, None)  # tests use their own throwaway SQLite files, never a real database
