@@ -71,7 +71,7 @@ NETWORK_MIN_ENTITIES = _int("OW_NETWORK_MIN_ENTITIES", 3)  # simultaneous suspec
 # --- X (Twitter) API. Off unless OW_X_MODE=live AND a token is set. Cost guards are deliberately tight
 # for the pilot; raise them only after looking at the x_call ledger. Prices are estimates: copy the real
 # ones from the X developer console.
-X_MODE = os.environ.get("OW_X_MODE", "off")  # off | live
+X_MODE = (os.environ.get("OW_X_MODE") or "off").strip().strip("\"'").lower()  # off | live (case/space tolerant)
 X_BEARER_TOKEN = os.environ.get("OW_X_BEARER_TOKEN", "")
 X_QUERIES_FILE = Path(os.environ.get("OW_X_QUERIES_FILE", ROOT / "x_queries.yaml"))
 X_MAX_RESULTS = max(10, min(100, _int("OW_X_MAX_RESULTS", 10)))  # per request; X's minimum is 10
