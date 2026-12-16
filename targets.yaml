@@ -21,7 +21,13 @@
 # ph_only: true = check only from a Philippine connection. Use for sites that time out from overseas
 #   datacenters (GitHub Actions runs in the US) but work locally: otherwise they show a false "down".
 #   bdo.com.ph: 20s timeouts from GitHub Actions on 2026-12-16 (twice), fine from PH every time.
-# Advisory pages are not filled in yet: add each entity's verified advisory/news URL.
+# advisory: pages found from links on each institution's own site/sitemap and checked on 2026-12-16 to
+#   be readable without a browser. mode: maintenance = page lists schedules as text (new lines are
+#   reported as scheduled maintenance); default mode = new links on the page are items.
+#   Not added (page needs JavaScript, so we'd read nothing): BDO news, GoTyme /news, Maya's
+#   support.maya.ph/s/status, Landbank, PNB, PCHC. China Bank's page only lists branch schedules.
+#   GCash, UnionBank, MariBank, Security Bank, BancNet: no advisory page found / site blocks us.
+#   Those are covered by their official X accounts (x:) and complaint searches.
 
 entities:
   - key: bdo
@@ -37,6 +43,8 @@ entities:
     x: talktobpi
     uptime:
       - {label: website, url: "https://www.bpi.com.ph/"}
+    advisory:
+      - {label: scheduled maintenance, url: "https://www.bpi.com.ph/about-bpi/news/scheduled-maintenance", mode: maintenance}
   - key: metrobank
     name: Metropolitan Bank and Trust Company
     kind: bank
@@ -44,6 +52,8 @@ entities:
     x: metrobank
     uptime:
       - {label: website, url: "https://www.metrobank.com.ph/home"}
+    advisory:
+      - {label: announcements, url: "https://www.metrobank.com.ph/articles/system-advisory"}
   - key: landbank
     name: Land Bank of the Philippines
     kind: bank
@@ -77,6 +87,8 @@ entities:
     x: askRCBC
     uptime:
       - {label: website, url: "https://www.rcbc.com/"}
+    advisory:
+      - {label: homepage advisories, url: "https://www.rcbc.com/"}  # RCBC posts advisories on its homepage
   - key: chinabank
     name: China Banking Corporation
     kind: bank
@@ -91,6 +103,8 @@ entities:
     x: eastwestbanker
     uptime:
       - {label: website, url: "https://www.eastwestbanker.com/"}
+    advisory:
+      - {label: news and advisories, url: "https://www.eastwestbanker.com/news-advisories"}
   - key: gotyme
     name: GoTyme Bank
     kind: bank

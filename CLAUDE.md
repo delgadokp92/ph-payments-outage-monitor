@@ -36,7 +36,15 @@ The design is free-tier friendly. **The collector is a one-shot command started 
 
 **Advisories** (`advisories.py`): items come from RSS/Atom or from page links with at least 12 characters of text. Outage relevance (`OUTAGE_RE`, which includes some Filipino terms), planned versus unplanned (`PLANNED_RE`) and affected channels are judged from the **title only**. The first read of each advisory target is a baseline (`is_baseline`, history), so old posts never alert.
 
-**Targets** (`targets.yaml`): the seed list was probed on 2026-12-16, and the file's header records which sites refuse plain clients. Its `rails` values come from general knowledge and still need checking against the published InstaPay/PESONet/QR Ph participant lists. **No advisory URLs are filled in yet.**
+**Targets** (`targets.yaml`): its header records, per site, what was probed and why entries are in or out. Read it before adding sites.
+- **`ph_only: true`** is for sites that time out from US datacenters but work from the PH (BDO). Cloud runs (`config.IN_CLOUD`) record `skipped` for them without fetching. Without it, they cause false "Suspected" alerts about a named bank; that happened once, on 2026-12-16.
+- **Advisory `mode`:** the default `links` treats new links as items. `maintenance` is for pages that list schedules as text, such as BPI's: new text lines become one planned advisory per run, using the line hashes in `Target.snapshot`.
+- Only pages readable without a browser are added. JS-rendered pages read as empty.
+- The `rails` values are unverified, so the dashboard hides that column (`RAILS_VERIFIED`).
+
+**Maintenance redirects:** when an uptime target redirects to a maintenance-looking path, its state is `maintenance`, which is in `FAILING`.
+
+**Schema changes:** `create_all` never alters existing tables. When you add a column to an existing table, also append it to `db._ADDED_COLUMNS`, because Neon already has the tables.
 
 **X (Twitter)** (`xsearch.py`, `x_queries.yaml`). This is a paid pay-per-use API, so every change here is a cost decision. It stays off unless `OW_X_MODE=live` and a token is set. The guards listed in the module docstring are deliberate; don't loosen them without the user's say-so. The main ones:
 - a daily and monthly budget, checked *before* each request against its worst case, using our own `x_call` ledger

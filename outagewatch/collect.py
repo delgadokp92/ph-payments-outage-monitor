@@ -46,6 +46,7 @@ def sync_targets(s: Session, path: Path | None = None) -> None:
                     s.add(tgt)
                 tgt.label, tgt.active = t["label"], True
                 tgt.ph_only = bool(t.get("ph_only", False))
+                tgt.mode = t.get("mode", "links") if kind == "advisory" else "links"
                 s.flush()
                 seen_targets.add(tgt.id)
     for ent in s.scalars(select(Entity)):
@@ -54,7 +55,31 @@ def sync_targets(s: Session, path: Path | None = None) -> None:
         tgt.active = tgt.id in seen_targets
 
 
+def _poll_maintenance_page(s: Session, tgt: Target, resp) -> int:
+    """New text lines on a maintenance-schedule page become ONE scheduled-maintenance advisory per run.
+    The first read only records what's there (baseline)."""
+    lines = advisories.text_lines(resp.text)
+    known = set(filter(None, (tgt.snapshot or "").split(",")))
+    hashes = [advisories.line_hash(l) for l in lines]
+    new_lines = [l for l, h in zip(lines, hashes) if h not in known]
+    tgt.snapshot = ",".join(hashes)  # what the page says now
+    if not tgt.baselined:
+        tgt.baselined = True
+        return 0
+    if not new_lines:
+        return 0
+    title = "Maintenance schedule updated: " + " | ".join(new_lines)[:460]
+    item = advisories.Item(title, resp.url)
+    s.add(Advisory(
+        entity_id=tgt.entity_id, target_id=tgt.id, fingerprint=item.fingerprint, title=title, url=resp.url,
+        outage_related=True, planned=True, channels=",".join(item.channels), is_baseline=False,
+    ))
+    return 1
+
+
 def _poll_advisory(s: Session, tgt: Target, resp) -> int:
+    if tgt.mode == "maintenance":
+        return _poll_maintenance_page(s, tgt, resp)
     new = 0
     for item in advisories.extract(resp.text, resp.url, resp.content_type):
         if s.scalars(select(Advisory.id).where(Advisory.fingerprint == item.fingerprint)).first():
@@ -108,7 +133,7 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
                     run.checks += 1
                     continue
                 resp = next(fetched)
-                state, detail = uptime.classify(resp)
+                state, detail = uptime.classify(resp, tgt.url if tgt.kind == "uptime" else "")
                 if tgt.kind == "uptime":
                     uptime_states.append(state)
                 elif state in ("up", "slow"):

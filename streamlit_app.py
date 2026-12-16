@@ -38,9 +38,9 @@ STATUS = {
     "suspected": ("🟠", "Suspected", "#f18a59"),
     "reported": ("🟡", "Reported by advisory", "#fbb315"),
     "ok": ("🟢", "Normal", "#0aac23"),
-    "unknown": ("⚪", "No usable data", "#8a8a8a"),
+    "unknown": ("⚪", "Can't check (site blocks monitors / no data)", "#8a8a8a"),
 }
-CHECK_COLORS = {"up": "#0aac23", "slow": "#fbb315", "down": "#dc3c3d", "blocked": "#8a8a8a",
+CHECK_COLORS = {"up": "#0aac23", "slow": "#fbb315", "down": "#dc3c3d", "maintenance": "#f18a59", "blocked": "#8a8a8a",
                 "error": "#5b5b5b", "skipped": "#c2c2c2"}
 
 st.set_page_config(page_title="PH Payments Outage Monitor", page_icon="📡", layout="wide")

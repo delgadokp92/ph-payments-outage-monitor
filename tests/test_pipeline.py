@@ -217,3 +217,51 @@ def test_ph_only_target_is_skipped_in_cloud_never_down(env, monkeypatch, tmp_pat
         beta = s.scalars(select(Target).where(Target.url == "https://beta.test/")).one()
         states = {c.state for c in s.scalars(select(Check).where(Check.target_id == beta.id))}
     assert states == {"skipped"}
+
+
+def test_maintenance_page_new_lines_become_one_scheduled_advisory(tmp_path):
+    from outagewatch.db import Target
+    db = f"sqlite:///{tmp_path / 'm.db'}"
+    tf = tmp_path / "targets.yaml"
+    tf.write_text("""
+entities:
+  - key: alpha
+    name: Alpha Bank
+    kind: bank
+    uptime: [{label: website, url: "https://alpha.test/"}]
+    advisory: [{label: maintenance, url: "https://alpha.test/maint", mode: maintenance}]
+""", encoding="utf-8")
+    rows = ["<tr><td>Service Under Maintenance: Online Banking</td><td>Dec 10, 2026 12:00 AM to 4:00 AM</td></tr>"]
+
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if req.url.path == "/maint":
+            return httpx.Response(200, text="<html><body><table>" + "".join(rows) + "</table></body></html>",
+                                  headers={"content-type": "text/html"})
+        return httpx.Response(200, text="ok")
+
+    def run():
+        return run_once(Fetcher(httpx.Client(transport=httpx.MockTransport(handler)), per_host_delay=0), db, tf)
+
+    run()
+    with session(db) as s:
+        assert s.scalars(select(Advisory)).all() == []  # first read = baseline
+    run()
+    with session(db) as s:
+        assert s.scalars(select(Advisory)).all() == []  # nothing new
+    rows.append("<tr><td>Service Under Maintenance: InstaPay transfers</td><td>Dec 20, 2026 1:00 AM to 3:00 AM</td></tr>")
+    run()
+    with session(db) as s:
+        adv = s.scalars(select(Advisory)).one()
+        assert adv.planned and adv.outage_related and "InstaPay transfers" in adv.title
+        assert "Online Banking" not in adv.title  # only the new lines
+    assert incidents(db) == {}  # scheduled maintenance is shown, never an incident
+
+
+def test_redirect_to_maintenance_page_counts_as_failing():
+    from outagewatch import uptime
+    from outagewatch.fetch import Response
+    r = Response("https://bank.test/under-maintenance", 200, 120, "<html>We'll be back</html>")
+    assert uptime.classify(r, "https://bank.test/")[0] == "maintenance"
+    assert uptime.classify(r, "https://bank.test/under-maintenance")[0] == "up"  # asked for that page

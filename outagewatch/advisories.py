@@ -85,3 +85,21 @@ def _extract_html(text: str, base_url: str) -> list[Item]:
             seen.add((url, title))
             items.append(Item(title[:500], url))
     return items
+
+
+def text_lines(text: str, min_len: int = 20) -> list[str]:
+    """Visible text lines of a page (no menus, header, footer, scripts), de-duplicated, in order."""
+    soup = BeautifulSoup(text, "lxml")
+    for tag in soup(["script", "style", "nav", "header", "footer", "noscript", "form"]):
+        tag.decompose()
+    seen, out = set(), []
+    for raw in soup.get_text("\n").split("\n"):
+        line = " ".join(raw.split())
+        if len(line) >= min_len and line not in seen and not re.search(r"cookie", line, re.I):
+            seen.add(line)
+            out.append(line[:300])
+    return out
+
+
+def line_hash(line: str) -> str:
+    return hashlib.sha256(line.encode()).hexdigest()[:16]

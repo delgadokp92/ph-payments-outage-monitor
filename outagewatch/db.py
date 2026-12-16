@@ -47,6 +47,10 @@ class Target(Base):
     # Only meaningful from a Philippine connection (the site drops overseas/datacenter traffic): cloud
     # runs record "skipped" instead of a false "down".
     ph_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    # advisory targets: "links" (new links on the page are items) or "maintenance" (new lines of page
+    # text are scheduled-maintenance notices, for pages that list schedules as text/tables)
+    mode: Mapped[str] = mapped_column(String(16), default="links")
+    snapshot: Mapped[str] = mapped_column(Text, default="")  # maintenance mode: hashes of known lines
     entity: Mapped[Entity] = relationship(back_populates="targets")
 
 
@@ -155,6 +159,8 @@ def engine(url: str | None = None):
 _ADDED_COLUMNS = [
     ("run", "source", "VARCHAR(100) DEFAULT ''"),
     ("target", "ph_only", "BOOLEAN DEFAULT FALSE"),
+    ("target", "mode", "VARCHAR(16) DEFAULT 'links'"),
+    ("target", "snapshot", "TEXT DEFAULT ''"),
 ]
 
 
