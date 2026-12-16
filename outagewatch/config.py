@@ -1,0 +1,79 @@
+"""All settings come from OW_* environment variables, so nothing is tied to one host."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+
+def _int(name: str, default: int) -> int:
+    return int(os.environ.get(name, default))
+
+
+def _float(name: str, default: float) -> float:
+    return float(os.environ.get(name, default))
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_dotenv(path: Path) -> None:
+    """KEY=VALUE lines from a local .env (git-ignored) for secrets like the X token. Real env vars win."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+if not os.environ.get("OW_NO_DOTENV"):
+    _load_dotenv(ROOT / ".env")
+
+# Postgres in production (e.g. postgresql+psycopg://user:pass@host/db). A local SQLite file is
+# the default so development and tests need no server.
+DATABASE_URL = os.environ.get("OW_DATABASE_URL") or f"sqlite:///{ROOT / 'data' / 'outagewatch.db'}"
+for _prefix in ("postgresql://", "postgres://"):  # providers hand out these; we ship psycopg 3
+    if DATABASE_URL.startswith(_prefix):
+        DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.removeprefix(_prefix)
+
+TARGETS_FILE = Path(os.environ.get("OW_TARGETS_FILE", ROOT / "targets.yaml"))
+
+# Identify ourselves honestly. Set OW_CONTACT_URL to the public repo or dashboard URL, never a
+# personal email.
+CONTACT_URL = os.environ.get("OW_CONTACT_URL", "")
+USER_AGENT = os.environ.get(
+    "OW_USER_AGENT",
+    "Mozilla/5.0 (compatible; PH-payments-outage-monitor/0.1"
+    + (f"; +{CONTACT_URL}" if CONTACT_URL else "")
+    + ")",
+)
+
+TIMEOUT_S = _float("OW_TIMEOUT_S", 20)
+SLOW_MS = _int("OW_SLOW_MS", 8000)  # a response slower than this counts as "slow", not "up"
+PER_HOST_DELAY_S = _float("OW_PER_HOST_DELAY", 10)
+
+# Detection thresholds (see detect.py)
+DOWN_CONSECUTIVE = _int("OW_DOWN_CONSECUTIVE", 2)  # failed checks in a row before "suspected"
+UP_CONSECUTIVE = _int("OW_UP_CONSECUTIVE", 2)  # good checks in a row before "resolved"
+ADVISORY_WINDOW_H = _int("OW_ADVISORY_WINDOW_H", 12)  # advisory this recent can confirm a suspicion
+SELF_FAIL_PCT = _int("OW_SELF_FAIL_PCT", 50)  # if more targets than this % fail at once, blame our network
+NETWORK_MIN_ENTITIES = _int("OW_NETWORK_MIN_ENTITIES", 3)  # simultaneous suspects => possible rail-wide issue
+
+# --- X (Twitter) API. Off unless OW_X_MODE=live AND a token is set. Cost guards are deliberately tight
+# for the pilot; raise them only after looking at the x_call ledger. Prices are estimates: copy the real
+# ones from the X developer console.
+X_MODE = os.environ.get("OW_X_MODE", "off")  # off | live
+X_BEARER_TOKEN = os.environ.get("OW_X_BEARER_TOKEN", "")
+X_QUERIES_FILE = Path(os.environ.get("OW_X_QUERIES_FILE", ROOT / "x_queries.yaml"))
+X_MAX_RESULTS = max(10, min(100, _int("OW_X_MAX_RESULTS", 10)))  # per request; X's minimum is 10
+X_EVERY_MIN = _int("OW_X_EVERY_MIN", 15)  # skip X if the last X pass was more recent than this
+X_DAILY_BUDGET_USD = _float("OW_X_DAILY_BUDGET_USD", 1.00)  # PH calendar day
+X_MONTHLY_BUDGET_USD = _float("OW_X_MONTHLY_BUDGET_USD", 10.00)  # PH calendar month
+X_COST_PER_POST = _float("OW_X_COST_PER_POST", 0.005)
+X_COST_PER_REQUEST = _float("OW_X_COST_PER_REQUEST", 0.0)  # set if the console shows a per-call charge
+X_COST_PER_USER = _float("OW_X_COST_PER_USER", 0.010)  # user lookups (one-time handle -> ID)
+X_SUSPEND_CAPPED = _int("OW_X_SUSPEND_CAPPED", 6)  # suspend a query that hit the cap in 6 ...
+X_SUSPEND_WINDOW = _int("OW_X_SUSPEND_WINDOW", 8)  # ... of its last 8 calls: it's too broad
+X_SPIKE_MIN = _int("OW_X_SPIKE_MIN", 8)  # complaints in the last hour before it can be a spike
+X_SPIKE_RATIO = _float("OW_X_SPIKE_RATIO", 3.0)  # ... and at least this many times the usual hourly rate

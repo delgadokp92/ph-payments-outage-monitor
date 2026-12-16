@@ -1,0 +1,102 @@
+# X (Twitter) searches. Run `python -m outagewatch x-plan` to see every query as it will be sent,
+# its length and the worst-case cost. That command never calls X.
+#
+# BEFORE ENABLING A QUERY: paste it into x.com search, open the "Latest" tab, and watch it over a couple
+# of days (include a weekday evening). Enable it only if most results are real complaints about that
+# institution and there are fewer than ~10 per 15 minutes on a normal day. Note what you saw in `tested:`.
+#
+# Official accounts are not listed here: their handles live in targets.yaml (`x:`) and one combined
+# "from:" query is built automatically (key `official`), with retweets and replies excluded.
+#
+# {FAIL} is replaced by the shared failure-phrase group below; {NOISE} by the shared exclusions.
+
+# 2026-12-16: slowness phrases added after the first live pass caught almost nothing during a reported
+# online-banking slowdown ("slow"/"bagal" were missing; outright-failure phrases alone missed it).
+fail: >-
+  ("not working" OR "is down" OR "down ba" OR offline OR error OR "can't login" OR "cant login"
+  OR "cannot login" OR "failed transaction" OR "failed transfer" OR "ayaw gumana" OR "hindi makapasok"
+  OR "di makapasok" OR "hindi ma-access" OR "nawala pera" OR "nag-deduct"
+  OR "so slow" OR "very slow" OR "ang bagal" OR "ang tagal" OR lag OR "loading lang" OR "stuck")
+
+noise: -is:retweet -has:links -"down payment" (lang:en OR lang:tl)
+
+official:
+  enabled: true  # institutions' own posts: low volume, the main source of app-outage advisories
+
+queries:
+  - key: rails
+    entity: null  # rail-wide, not one institution
+    enabled: true
+    query: (instapay OR pesonet OR "qr ph") {FAIL} {NOISE}
+    tested: ""
+  - key: gcash
+    entity: gcash
+    enabled: true
+    query: (gcash OR @gcashofficial) {FAIL} {NOISE}
+    tested: "mostly real complaints on x.com (2026-12-16)"
+  - key: maya
+    entity: maya
+    enabled: false  # 2026-12-16: v1 ("maya app" OR paymaya OR @mayaofficialph) was noisy on x.com; re-test v2
+    # v2: only terms that mean the e-wallet/bank; "maya app" dropped (Autodesk Maya, games, names).
+    query: (paymaya OR @mayaofficialph OR "maya wallet" OR "maya bank" OR "maya account" OR "sa maya") {FAIL} {NOISE} -autodesk -blender -render -3d
+    tested: "v1 noisy (2026-12-16)"
+  - key: bpi
+    entity: bpi
+    enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
+    query: (bpi OR @talktobpi) {FAIL} {NOISE}
+    tested: ""
+  - key: bdo
+    entity: bdo
+    enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
+    query: ("bdo app" OR "bdo online" OR "bdo pay" OR "bdo unibank") {FAIL} {NOISE}  # bare BDO = accounting firm
+    tested: ""
+  - key: metrobank
+    entity: metrobank
+    enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
+    query: (metrobank OR @metrobank) {FAIL} {NOISE}
+    tested: ""
+  - key: landbank
+    entity: landbank
+    enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
+    query: (landbank OR @LBP_Official) {FAIL} {NOISE}
+    tested: ""
+  - key: unionbank
+    entity: unionbank
+    enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
+    query: ("unionbank app" OR "unionbank online" OR "unionbank ph") {FAIL} {NOISE} -india  # Union Bank of India
+    tested: ""
+  - key: pnb
+    entity: pnb
+    enabled: false
+    query: ("pnb digital" OR "pnb app" OR "pnb philippines") {FAIL} {NOISE} -india  # Punjab National Bank
+    tested: ""
+  - key: securitybank
+    entity: securitybank
+    enabled: false
+    query: ("security bank app" OR "security bank online" OR securitybank) {FAIL} {NOISE}
+    tested: ""
+  - key: rcbc
+    entity: rcbc
+    enabled: false
+    query: (rcbc OR @askRCBC) {FAIL} {NOISE}
+    tested: ""
+  - key: chinabank
+    entity: chinabank
+    enabled: false
+    query: (chinabank OR @chinabankph) {FAIL} {NOISE}
+    tested: ""
+  - key: eastwest
+    entity: eastwest
+    enabled: false
+    query: ("eastwest bank" OR "eastwest app" OR @eastwestbanker) {FAIL} {NOISE}
+    tested: ""
+  - key: gotyme
+    entity: gotyme
+    enabled: false
+    query: (gotyme OR @gotymebank) {FAIL} {NOISE}
+    tested: ""
+  - key: maribank
+    entity: maribank
+    enabled: false
+    query: (maribank OR seabank) {FAIL} {NOISE} -singapore  # MariBank also operates in Singapore
+    tested: ""
