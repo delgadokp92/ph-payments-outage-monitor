@@ -185,3 +185,17 @@ def test_rss_extraction():
     </channel></rss>"""
     items = advisories.extract(xml, "https://b.test/feed", "application/rss+xml")
     assert len(items) == 1 and items[0].outage_related and items[0].channels == ["pesonet"]
+
+
+def test_js_challenge_redirect_is_blocked_not_up():
+    challenge = ("<html><title>You are being redirected...</title><noscript>Javascript is required. Please enable "
+                 "javascript before you are allowed to see this page.</noscript><script>var sucuri_cloudproxy_js=''"
+                 "</script></html>")
+
+    def handler(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(307, text=challenge)  # no Location header, like Sucuri
+    from outagewatch import uptime
+    f = Fetcher(httpx.Client(transport=httpx.MockTransport(handler)), per_host_delay=0)
+    assert uptime.classify(f.get("https://x.test/"))[0] == "blocked"

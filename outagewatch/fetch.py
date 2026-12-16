@@ -22,6 +22,8 @@ BLOCK_MARKERS = (
     "just a moment...",
     "the requested url was rejected",
     "pardon our interruption",
+    "sucuri_cloudproxy_js",  # Sucuri JS challenge (served as 307 with no Location)
+    "javascript is required. please enable javascript before you are allowed to see this page",
 )
 MAX_BODY = 512 * 1024
 
@@ -99,7 +101,9 @@ class Fetcher:
                 resp = Response(str(r.url), r.status_code, latency, text, r.headers.get("content-type", ""))
         except httpx.HTTPError as e:
             return Response(url, None, int((time.monotonic() - t0) * 1000), "", error=f"{type(e).__name__}: {e}"[:300])
-        if resp.status in (403, 429) or (resp.status == 200 and is_block_page(resp.text)):
+        # A challenge/WAF page (any non-error status, e.g. 200 or a 3xx we couldn't follow) tells us
+        # nothing about whether the service works: it's "blocked", never "up".
+        if resp.status in (403, 429) or (resp.status < 400 and is_block_page(resp.text)):
             resp.blocked = True
             self._refused.add(host)
         return resp

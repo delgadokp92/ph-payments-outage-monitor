@@ -13,6 +13,8 @@
 #   will show as "blocked" (never counted as an outage). Kept so we can see whether that changes.
 #   dbp.ph timed out (15s) -> left out until checked by hand.
 #   online.bdo / online.bpi / online.metrobank hostnames did not resolve -> left out.
+#   bancnet: bancnetonline.com had a broken TLS chain; bancnet.com.ph (confirmed as BancNet's site)
+#   sits behind a Sucuri JS challenge -> shows as "blocked" until that changes.
 # x: official X handle, only when linked from the institution's own website (checked 2026-12-16).
 #    BDO, PNB, UnionBank, MariBank, PCHC, BancNet don't link one from their homepage and
 #    Security Bank blocked us: verify by hand before adding. Unverified handles are never guessed.
@@ -124,4 +126,4 @@ entities:
     kind: operator
     rails: instapay
     uptime:
-      - {label: website, url: "https://www.bancnetonline.com/"}
+      - {label: website, url: "https://bancnet.com.ph/payment-services/"}

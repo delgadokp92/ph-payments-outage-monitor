@@ -26,6 +26,7 @@ from outagewatch.db import engine, init_db, utcnow  # noqa: E402
 
 PHT = timedelta(hours=8)
 REFRESH_S = 60
+EVERY_MIN = 15  # collector schedule (.github/workflows/collect.yml)
 STALE_MIN = 30  # warn if the collector hasn't finished a run for this long
 
 # Status palette (dataviz reference instance). Colour never carries meaning alone: icon + label too.
@@ -75,6 +76,11 @@ def live():
     last = runs.iloc[0]
     age_min = (now - pd.Timestamp(last.finished_at).to_pydatetime()).total_seconds() / 60
     health = f"Last check {pht(last.finished_at)} PHT ({age_min:.0f} min ago) · {last.checks} checks"
+    m = st.columns(3)
+    m[0].metric("🕒 Last check (PHT)", pht(last.finished_at), f"{age_min:.0f} min ago", delta_color="off")
+    m[1].metric("📍 Checked from", (getattr(last, "source", "") or "unknown"))
+    m[2].metric("⏭️ Next check due", f"~{pht(pd.Timestamp(last.started_at) + timedelta(minutes=EVERY_MIN))}",
+                f"every {EVERY_MIN} min", delta_color="off")
     if age_min > STALE_MIN:
         st.warning(f"⚠️ The monitor itself may be stalled. {health}")
     elif last.self_suspect:
@@ -203,7 +209,22 @@ def x_section(now):
     c[0].metric("X spend today (estimate)", f"${spend.day:.2f}", f"limit ${config.X_DAILY_BUDGET_USD:.2f}", delta_color="off")
     c[1].metric("X spend this month (estimate)", f"${spend.month:.2f}", f"limit ${config.X_MONTHLY_BUDGET_USD:.2f}", delta_color="off")
     paused = q("SELECT note FROM x_call WHERE note LIKE 'skipped:%' AND ts >= :d ORDER BY id DESC LIMIT 1", d=day0)
-    c[2].metric("X checks", "⏸️ Paused (budget)" if not paused.empty else "▶️ Running")
+    # The last pass = calls within a minute of the newest one (one pass makes several calls)
+    lastp = q("""SELECT MAX(ts) AS ts, SUM(returned) AS posts, COUNT(*) AS calls FROM x_call
+                 WHERE http_status IS NOT NULL AND query_key <> '_users'
+                   AND ts >= (SELECT MAX(ts) FROM x_call WHERE http_status IS NOT NULL) - INTERVAL '1 minute'""") \
+        if _engine().dialect.name == "postgresql" else \
+        q("""SELECT MAX(ts) AS ts, SUM(returned) AS posts, COUNT(*) AS calls FROM x_call
+             WHERE http_status IS NOT NULL AND query_key <> '_users'
+               AND ts >= datetime((SELECT MAX(ts) FROM x_call WHERE http_status IS NOT NULL), '-1 minute')""")
+    lp = lastp.iloc[0]
+    if not paused.empty:
+        c[2].metric("🐦 Last X check (PHT)", "⏸️ Paused", "daily budget reached", delta_color="off")
+    elif pd.notna(lp.ts):
+        c[2].metric("🐦 Last X check (PHT)", pht(lp.ts),
+                    f"{int(lp.posts or 0)} new posts from {int(lp.calls)} searches", delta_color="off")
+    st.caption(f"X is searched at most every {config.X_EVERY_MIN} min, and only for posts newer than the last "
+               "search. Usually 0 new posts means all is quiet.")
     susp = q("SELECT key, suspended_reason FROM x_query WHERE suspended")
     for r in susp.itertuples():
         st.warning(f"⚠️ Search **{r.key}** is suspended: {r.suspended_reason}")

@@ -93,7 +93,7 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
     try:
         with session(db_url) as s:
             sync_targets(s, targets_file)
-            run = Run(started_at=utcnow())
+            run = Run(started_at=utcnow(), source=config.SOURCE)
             s.add(run)
             s.flush()
             uptime_states = []

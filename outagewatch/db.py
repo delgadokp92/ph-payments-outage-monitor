@@ -98,6 +98,7 @@ class Run(Base):
     failures: Mapped[int] = mapped_column(Integer, default=0)
     self_suspect: Mapped[bool] = mapped_column(Boolean, default=False)  # most targets failed: our network?
     note: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(100), default="")  # where the checks ran from
 
 
 class XQuery(Base):
@@ -146,8 +147,22 @@ def engine(url: str | None = None):
     return _engines[url]
 
 
+# Columns added after a table first existed. create_all() never alters tables, so add them here.
+# Postgres and SQLite both accept this form. Append, never edit, entries.
+_ADDED_COLUMNS = [
+    ("run", "source", "VARCHAR(100) DEFAULT ''"),
+]
+
+
 def init_db(url: str | None = None) -> None:
-    Base.metadata.create_all(engine(url))
+    eng = engine(url)
+    Base.metadata.create_all(eng)
+    from sqlalchemy import inspect, text
+    insp = inspect(eng)
+    with eng.begin() as c:
+        for table, col, ddl in _ADDED_COLUMNS:
+            if col not in {x["name"] for x in insp.get_columns(table)}:
+                c.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
 
 
 @contextmanager

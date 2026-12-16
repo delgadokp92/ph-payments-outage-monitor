@@ -52,6 +52,11 @@ USER_AGENT = os.environ.get(
     + ")",
 )
 
+# Shown on the dashboard so viewers know where checks come from (results differ by network/country).
+SOURCE = os.environ.get("OW_SOURCE") or (
+    "GitHub Actions (US cloud servers)" if os.environ.get("GITHUB_ACTIONS") == "true"
+    else "Local computer (Philippines)")
+
 TIMEOUT_S = _float("OW_TIMEOUT_S", 20)
 SLOW_MS = _int("OW_SLOW_MS", 8000)  # a response slower than this counts as "slow", not "up"
 PER_HOST_DELAY_S = _float("OW_PER_HOST_DELAY", 10)
