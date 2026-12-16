@@ -45,6 +45,7 @@ def sync_targets(s: Session, path: Path | None = None) -> None:
                     tgt = Target(entity_id=ent.id, kind=kind, url=t["url"], label=t["label"])
                     s.add(tgt)
                 tgt.label, tgt.active = t["label"], True
+                tgt.ph_only = bool(t.get("ph_only", False))
                 s.flush()
                 seen_targets.add(tgt.id)
     for ent in s.scalars(select(Entity)):
@@ -98,8 +99,15 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
             s.flush()
             uptime_states = []
             targets = list(s.scalars(select(Target).where(Target.active.is_(True), Target.kind.in_(("uptime", "advisory"))).order_by(Target.kind.desc(), Target.id)))
-            responses = _fetch_all(fetcher, [t.url for t in targets])
-            for tgt, resp in zip(targets, responses):
+            skip = {t.id for t in targets if t.ph_only and config.IN_CLOUD}  # not even fetched
+            fetched = iter(_fetch_all(fetcher, [t.url for t in targets if t.id not in skip]))
+            for tgt in targets:
+                if tgt.id in skip:
+                    s.add(Check(target_id=tgt.id, run_id=run.id, ts=utcnow(), state="skipped",
+                                detail="checked from the Philippines only (drops overseas server traffic)"))
+                    run.checks += 1
+                    continue
+                resp = next(fetched)
                 state, detail = uptime.classify(resp)
                 if tgt.kind == "uptime":
                     uptime_states.append(state)

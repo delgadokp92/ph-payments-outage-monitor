@@ -45,12 +45,22 @@ jobs:
           cache: pip
       - if: steps.guard.outputs.ready == 'true'
         run: pip install -r requirements.txt
+      - name: Show X settings (no secret values)
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          MODE_VAR: ${{ vars.OW_X_MODE }}
+          HAS_MODE_SECRET: ${{ secrets.OW_X_MODE != '' }}
+          HAS_TOKEN: ${{ secrets.OW_X_BEARER_TOKEN != '' }}
+        run: |
+          echo "OW_X_MODE repository variable: '${MODE_VAR:-<not visible>}'"
+          echo "OW_X_MODE saved as a secret instead: $HAS_MODE_SECRET"
+          echo "OW_X_BEARER_TOKEN secret present: $HAS_TOKEN"
       - if: steps.guard.outputs.ready == 'true'
         run: python -m outagewatch collect
         env:
           OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}
           OW_CONTACT_URL: ${{ github.server_url }}/${{ github.repository }}
-          OW_X_MODE: ${{ vars.OW_X_MODE || 'off' }}
+          OW_X_MODE: ${{ vars.OW_X_MODE || secrets.OW_X_MODE || 'off' }}
           OW_X_BEARER_TOKEN: ${{ secrets.OW_X_BEARER_TOKEN }}
           OW_X_DAILY_BUDGET_USD: ${{ vars.OW_X_DAILY_BUDGET_USD || '1.00' }}
           OW_X_MONTHLY_BUDGET_USD: ${{ vars.OW_X_MONTHLY_BUDGET_USD || '10.00' }}

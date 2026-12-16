@@ -199,3 +199,21 @@ def test_js_challenge_redirect_is_blocked_not_up():
     from outagewatch import uptime
     f = Fetcher(httpx.Client(transport=httpx.MockTransport(handler)), per_host_delay=0)
     assert uptime.classify(f.get("https://x.test/"))[0] == "blocked"
+
+
+def test_ph_only_target_is_skipped_in_cloud_never_down(env, monkeypatch, tmp_path):
+    world, run, db = env
+    from outagewatch import config
+    tf = tmp_path / "targets.yaml"
+    tf.write_text(tf.read_text(encoding="utf-8").replace(
+        'uptime: [{label: website, url: "https://beta.test/"}]',
+        'uptime: [{label: website, url: "https://beta.test/", ph_only: true}]'), encoding="utf-8")
+    monkeypatch.setattr(config, "IN_CLOUD", True)
+    world.down = {"beta.test"}  # would time out from the cloud...
+    run(); run(); run()
+    assert "beta" not in incidents(db)  # ...but it's never fetched there, so no false alarm
+    with session(db) as s:
+        from outagewatch.db import Check, Target
+        beta = s.scalars(select(Target).where(Target.url == "https://beta.test/")).one()
+        states = {c.state for c in s.scalars(select(Check).where(Check.target_id == beta.id))}
+    assert states == {"skipped"}

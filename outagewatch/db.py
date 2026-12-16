@@ -44,6 +44,9 @@ class Target(Base):
     url: Mapped[str] = mapped_column(String(500))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     baselined: Mapped[bool] = mapped_column(Boolean, default=False)  # advisory pages: first read done
+    # Only meaningful from a Philippine connection (the site drops overseas/datacenter traffic): cloud
+    # runs record "skipped" instead of a false "down".
+    ph_only: Mapped[bool] = mapped_column(Boolean, default=False)
     entity: Mapped[Entity] = relationship(back_populates="targets")
 
 
@@ -151,6 +154,7 @@ def engine(url: str | None = None):
 # Postgres and SQLite both accept this form. Append, never edit, entries.
 _ADDED_COLUMNS = [
     ("run", "source", "VARCHAR(100) DEFAULT ''"),
+    ("target", "ph_only", "BOOLEAN DEFAULT FALSE"),
 ]
 
 

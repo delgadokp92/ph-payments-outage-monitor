@@ -52,6 +52,9 @@ USER_AGENT = os.environ.get(
     + ")",
 )
 
+# True on GitHub Actions (US datacenter): targets marked ph_only are skipped there.
+IN_CLOUD = os.environ.get("OW_IN_CLOUD") == "1" or os.environ.get("GITHUB_ACTIONS") == "true"
+
 # Shown on the dashboard so viewers know where checks come from (results differ by network/country).
 SOURCE = os.environ.get("OW_SOURCE") or (
     "GitHub Actions (US cloud servers)" if os.environ.get("GITHUB_ACTIONS") == "true"

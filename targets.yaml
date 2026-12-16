@@ -18,6 +18,9 @@
 # x: official X handle, only when linked from the institution's own website (checked 2026-12-16).
 #    BDO, PNB, UnionBank, MariBank, PCHC, BancNet don't link one from their homepage and
 #    Security Bank blocked us: verify by hand before adding. Unverified handles are never guessed.
+# ph_only: true = check only from a Philippine connection. Use for sites that time out from overseas
+#   datacenters (GitHub Actions runs in the US) but work locally: otherwise they show a false "down".
+#   bdo.com.ph: 20s timeouts from GitHub Actions on 2026-12-16 (twice), fine from PH every time.
 # Advisory pages are not filled in yet: add each entity's verified advisory/news URL.
 
 entities:
@@ -26,7 +29,7 @@ entities:
     kind: bank
     rails: instapay,pesonet,qrph
     uptime:
-      - {label: website, url: "https://www.bdo.com.ph/"}
+      - {label: website, url: "https://www.bdo.com.ph/", ph_only: true}  # times out from US servers
   - key: bpi
     name: Bank of the Philippine Islands
     kind: bank
