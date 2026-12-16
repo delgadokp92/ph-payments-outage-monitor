@@ -25,21 +25,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Require the database secret
+      - name: Check the database secret is set
+        id: guard
         env:
           OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}
         run: |
           if [ -z "$OW_DATABASE_URL" ]; then
-            echo "::error::Set the OW_DATABASE_URL repository secret first (results would be thrown away otherwise)."
-            exit 1
+            echo "::warning::OW_DATABASE_URL secret not set: skipping (results would be thrown away)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - if: steps.guard.outputs.ready == 'true'
+        uses: actions/checkout@v4
+      - if: steps.guard.outputs.ready == 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
-      - run: python -m outagewatch collect
+      - if: steps.guard.outputs.ready == 'true'
+        run: pip install -r requirements.txt
+      - if: steps.guard.outputs.ready == 'true'
+        run: python -m outagewatch collect
         env:
           OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}
           OW_CONTACT_URL: ${{ github.server_url }}/${{ github.repository }}
