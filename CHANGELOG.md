@@ -7,6 +7,11 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.2.3 (2026-12-17)
+
+- The Maya X search was 544 characters, over X's 512 limit, so it was suspended automatically. It's now 495.
+- A new test checks that every enabled search fits the limit.
+
 ## 2.2.2 (2026-12-17)
 
 **"Problem reports on X" is now a compact table**

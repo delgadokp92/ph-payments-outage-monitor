@@ -38,7 +38,9 @@ queries:
     entity: maya
     enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     # v2: only terms that mean the e-wallet/bank; "maya app" dropped (Autodesk Maya, games, names).
-    query: (paymaya OR @mayaofficialph OR "maya wallet" OR "maya bank" OR "maya account" OR "sa maya") {FAIL} {NOISE} -autodesk -blender -render -3d
+    # v3 (2026-12-17): X allows 512 characters; v2 was 544 and got suspended. Dropped the Autodesk/3D exclusions
+    # (every term below already means the e-wallet/bank) and "maya account".
+    query: (paymaya OR @mayaofficialph OR "maya wallet" OR "maya bank" OR "sa maya") {FAIL} {NOISE}
     tested: "v1 noisy (2026-12-16)"
   - key: bpi
     entity: bpi

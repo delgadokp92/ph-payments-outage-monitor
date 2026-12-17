@@ -224,3 +224,20 @@ def test_query_that_never_matched_looks_back_to_its_last_run(xenv, monkeypatch):
     run()
     started = datetime.strptime(fake.search_requests("gcash")[2].url.params["start_time"], "%Y-%m-%dT%H:%M:%SZ")
     assert utcnow() - started <= xsearch.MAX_LOOKBACK + timedelta(minutes=1)
+
+
+def test_every_shipped_query_fits_the_x_limit():
+    """X rejects queries over 512 characters; the collector then suspends them. The real x_queries.yaml and
+    targets.yaml must never ship one (Maya v2 did, on 2026-12-17)."""
+    from pathlib import Path
+    from outagewatch import xsearch
+    from outagewatch.collect import sync_targets
+    from outagewatch.db import init_db, session
+    root = Path(__file__).resolve().parent.parent
+    db = "sqlite:///:memory:"
+    init_db(db)
+    with session(db) as s:
+        sync_targets(s, root / "targets.yaml")
+        qs = xsearch.load_queries(s, root / "x_queries.yaml")
+    too_long = {q.key: len(q.text) for q in qs if q.enabled and len(q.text) > xsearch.MAX_QUERY_LEN}
+    assert not too_long
