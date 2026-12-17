@@ -6,10 +6,10 @@ tricks to get around it.
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
 
@@ -26,6 +26,63 @@ BLOCK_MARKERS = (
     "javascript is required. please enable javascript before you are allowed to see this page",
 )
 MAX_BODY = 512 * 1024
+BOT_TOKEN = "ph-payments-outage-monitor"  # our product token in USER_AGENT, for robots.txt groups
+
+
+class Robots:
+    """robots.txt per RFC 9309, including the * and $ wildcards that urllib.robotparser ignores (it read
+    BDO's "Disallow: */search-results?q=*" as allowing everything). The group for our token wins, else "*";
+    the longest matching rule decides, and Allow wins a tie."""
+
+    def __init__(self, text: str, token: str = BOT_TOKEN):
+        groups: dict[str, list[tuple[bool, str]]] = {}
+        delays: dict[str, float] = {}
+        agents: list[str] = []
+        in_rules = False
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if ":" not in line:
+                continue
+            field, value = (x.strip() for x in line.split(":", 1))
+            field = field.lower()
+            if field == "user-agent":
+                if in_rules:
+                    agents, in_rules = [], False
+                agents.append(value.lower())
+                for a in agents:
+                    groups.setdefault(a, [])
+            elif field in ("allow", "disallow"):
+                in_rules = True
+                if value:
+                    for a in agents:
+                        groups.setdefault(a, []).append((field == "allow", value))
+            elif field == "crawl-delay":
+                in_rules = True
+                try:
+                    for a in agents:
+                        delays[a] = float(value)
+                except ValueError:
+                    pass
+        mine = next((a for a in groups if a != "*" and a in token.lower()), "*")
+        self.rules = groups.get(mine, [])
+        self.crawl_delay = delays.get(mine, 0.0)
+
+    @staticmethod
+    def _match(pattern: str, path: str) -> int:
+        rx = re.escape(pattern).replace(r"\*", ".*")
+        if rx.endswith(r"\$"):
+            rx = rx[:-2] + "$"
+        return len(pattern) if re.match(rx, path) else -1
+
+    def allowed(self, url: str) -> bool:
+        parts = urlsplit(url)
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        best, verdict = -1, True
+        for allow, pattern in self.rules:
+            n = self._match(pattern, path)
+            if n > best or (n == best and allow):
+                best, verdict = n, allow
+        return verdict
 
 
 @dataclass
@@ -49,7 +106,7 @@ class Fetcher:
         )
         self.delay = config.PER_HOST_DELAY_S if per_host_delay is None else per_host_delay
         self._last: dict[str, float] = {}
-        self._robots: dict[str, RobotFileParser | None] = {}
+        self._robots: dict[str, Robots | None] = {}
         self._refused: set[str] = set()
 
     def close(self) -> None:
@@ -58,7 +115,9 @@ class Fetcher:
     def _wait(self, host: str) -> None:
         last = self._last.get(host)
         if last is not None:
-            gap = self.delay - (time.monotonic() - last)
+            rp = self._robots.get(f"https://{host}") or self._robots.get(f"http://{host}")
+            delay = max(self.delay, min(rp.crawl_delay, 60.0) if rp else 0.0)  # the site's Crawl-delay, if longer
+            gap = delay - (time.monotonic() - last)
             if gap > 0:
                 time.sleep(gap)
         self._last[host] = time.monotonic()
@@ -67,19 +126,18 @@ class Fetcher:
         parts = urlsplit(url)
         base = f"{parts.scheme}://{parts.netloc}"
         if base not in self._robots:
-            rp = RobotFileParser()
             try:
                 self._wait(parts.netloc)
                 r = self.client.get(base + "/robots.txt")
                 if r.status_code == 200 and "html" not in r.headers.get("content-type", ""):
-                    rp.parse(r.text.splitlines())
+                    rp = Robots(r.text)
                 else:
                     rp = None  # no usable robots.txt: allowed
             except httpx.HTTPError:
                 rp = None  # unreachable robots.txt is not a refusal; the real fetch will tell
             self._robots[base] = rp
         rp = self._robots[base]
-        return rp is None or rp.can_fetch(config.USER_AGENT, url)
+        return rp is None or rp.allowed(url)
 
     def get(self, url: str, method: str = "GET") -> Response:
         """method="HEAD" asks for headers only: an uptime check that never downloads the file or page."""

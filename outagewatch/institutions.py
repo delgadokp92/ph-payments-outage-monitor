@@ -92,17 +92,15 @@ def local_name(url: str) -> str:
 def _try_official(url: str) -> bytes | None:
     """Polite attempt at the official URL: only if robots.txt allows us, with our honest user agent, once.
     Returns the PDF bytes, or None (disallowed, refused or not a PDF): then the downloaded copy is used."""
-    from urllib.robotparser import RobotFileParser
-
     import httpx
+
+    from .fetch import Robots
     root = "{0.scheme}://{0.netloc}".format(urlsplit(url))
     headers = {"User-Agent": config.USER_AGENT}
     try:
         with httpx.Client(timeout=config.TIMEOUT_S, headers=headers, follow_redirects=True) as c:
             r = c.get(root + "/robots.txt")
-            rp = RobotFileParser()
-            rp.parse(r.text.splitlines() if r.status_code == 200 else [])
-            if not rp.can_fetch(config.USER_AGENT, url):
+            if not Robots(r.text if r.status_code == 200 else "").allowed(url):
                 return None
             r = c.get(url)
             return r.content if r.status_code == 200 and r.content[:5] == b"%PDF-" else None

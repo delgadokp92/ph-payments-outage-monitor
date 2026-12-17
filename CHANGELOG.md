@@ -7,6 +7,14 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.1.2 (2026-12-17)
+
+**Fix: robots.txt wildcards are now obeyed**
+- Problem: Python's built-in reader ignored `*` and `$` in rules. It took BDO's `Disallow: */search-results?q=*` to mean everything was allowed.
+- Fix: our own reader follows RFC 9309, including those wildcards. It picks the right group of rules for our bot, and its longest-match rule decides.
+- Each site's `Crawl-delay` is honoured when it's longer than our own spacing.
+- Rechecked: all 31 current URLs are allowed.
+
 ## 2.1.1 (2026-12-17)
 
 - Website checks can be "headers only" (`mode: head` in targets.yaml): they never download the page or file.

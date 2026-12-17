@@ -265,3 +265,26 @@ def test_redirect_to_maintenance_page_counts_as_failing():
     r = Response("https://bank.test/under-maintenance", 200, 120, "<html>We'll be back</html>")
     assert uptime.classify(r, "https://bank.test/")[0] == "maintenance"
     assert uptime.classify(r, "https://bank.test/under-maintenance")[0] == "up"  # asked for that page
+
+
+def test_robots_wildcards_and_groups():
+    """urllib.robotparser ignores * and $; ours must not (BDO disallows */search-results?q=*)."""
+    from outagewatch.fetch import Robots
+    bdo = Robots("""User-agent: *
+Crawl-delay: 10
+Allow: /
+Disallow: */admin/
+Disallow: */search-results?q=*
+Disallow: /*.xlsx$
+""")
+    assert not bdo.allowed("https://www.bdo.com.ph/search-results?q=test")
+    assert not bdo.allowed("https://www.bdo.com.ph/en/admin/x")
+    assert not bdo.allowed("https://x/a/file.xlsx") and bdo.allowed("https://x/a/file.xlsx?v=1")
+    assert bdo.allowed("https://www.bdo.com.ph/") and bdo.allowed("https://www.bdo.com.ph/personal")
+    assert bdo.crawl_delay == 10
+    r = Robots("User-agent: *\nDisallow: /\n\nUser-agent: Googlebot\nAllow: /\n")
+    assert not r.allowed("https://x/")  # we're not Googlebot
+    r = Robots("User-agent: PH-payments-outage-monitor\nAllow: /status\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
+    assert r.allowed("https://x/status") and not r.allowed("https://x/other")
+    assert Robots("").allowed("https://x/anything")
+    assert Robots("User-agent: *\nDisallow: /p\nAllow: /p\n").allowed("https://x/p")  # tie: allow wins
