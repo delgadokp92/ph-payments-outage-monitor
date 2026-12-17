@@ -2,9 +2,10 @@
 # (the collector also syncs it at the start of every run).
 #
 # kind: bank | ewallet | operator | rail
+# official_name: the name on the BSP participant lists (institutions.csv); rails come only from there.
+#   Maya = Maya Philippines, Inc. (the e-wallet); Maya Bank, Inc. is listed separately. PCHC and BancNet are
+#   operators, not participants, so they have none.
 # aliases: other names people use on social media / in the news (helps the AI attribute posts).
-# rails: which payment rails the entity takes part in (shown on the dashboard). Seeded from
-#        general knowledge: check against the published participant lists.
 # uptime: URLs fetched once per run. Use public pages only (homepage, online-banking login page).
 # advisory: pages or RSS feeds listing the entity's advisories/news. New items that mention
 #           downtime/maintenance/InstaPay etc. are flagged. The first read of each page is history.
@@ -33,16 +34,16 @@
 entities:
   - key: bdo
     name: BDO Unibank
+    official_name: "BDO Unibank, Inc."
     aliases: [BDO, Banco de Oro, BDO Online, BDO Pay]
     kind: bank
-    rails: instapay,pesonet,qrph
     uptime:
       - {label: website, url: "https://www.bdo.com.ph/", ph_only: true}  # times out from US servers
   - key: bpi
     name: Bank of the Philippine Islands
+    official_name: "Bank of the Philippine Islands"
     aliases: [BPI, BPI app, BPI Online, VYBE]
     kind: bank
-    rails: instapay,pesonet,qrph
     x: talktobpi
     uptime:
       - {label: website, url: "https://www.bpi.com.ph/"}
@@ -50,9 +51,9 @@ entities:
       - {label: scheduled maintenance, url: "https://www.bpi.com.ph/about-bpi/news/scheduled-maintenance", mode: maintenance}
   - key: metrobank
     name: Metropolitan Bank and Trust Company
+    official_name: "Metropolitan Bank and Trust Company"
     aliases: [Metrobank app, Metrobank Online]
     kind: bank
-    rails: instapay,pesonet,qrph
     x: metrobank
     uptime:
       - {label: website, url: "https://www.metrobank.com.ph/home"}
@@ -60,39 +61,39 @@ entities:
       - {label: announcements, url: "https://www.metrobank.com.ph/articles/system-advisory"}
   - key: landbank
     name: Land Bank of the Philippines
+    official_name: "Land Bank of the Philippines"
     aliases: [Land Bank, LBP, Landbank iAccess]
     kind: bank
-    rails: instapay,pesonet,qrph
     x: LBP_Official
     uptime:
       - {label: website, url: "https://www.landbank.com/"}
   - key: pnb
     name: Philippine National Bank
+    official_name: "Philippine National Bank"
     aliases: [PNB, Philippine National Bank]
     kind: bank
-    rails: instapay,pesonet,qrph
     uptime:
       - {label: website, url: "https://www.pnb.com.ph/"}
   - key: securitybank
     name: Security Bank
+    official_name: "Security Bank Corporation"
     aliases: [Security Bank app]
     kind: bank
-    rails: instapay,pesonet,qrph
     uptime:
       - {label: website, url: "https://www.securitybank.com/"}
   - key: unionbank
     name: UnionBank of the Philippines
+    official_name: "Union Bank of the Philippines"
     aliases: [UnionBank, Union Bank of the Philippines, UB Online]
     kind: bank
-    rails: instapay,pesonet,qrph
     uptime:
       - {label: website, url: "https://www.unionbankph.com/"}
       - {label: online banking, url: "https://online.unionbankph.com/online-banking/login"}
   - key: rcbc
     name: Rizal Commercial Banking Corporation
+    official_name: "Rizal Commercial Banking Corporation"
     aliases: [RCBC Pulz, DiskarTech]
     kind: bank
-    rails: instapay,pesonet,qrph
     x: askRCBC
     uptime:
       - {label: website, url: "https://www.rcbc.com/"}
@@ -100,17 +101,17 @@ entities:
       - {label: homepage advisories, url: "https://www.rcbc.com/"}  # RCBC posts advisories on its homepage
   - key: chinabank
     name: China Banking Corporation
+    official_name: "China Banking Corporation"
     aliases: [China Bank, Chinabank app]
     kind: bank
-    rails: instapay,pesonet,qrph
     x: chinabankph
     uptime:
       - {label: website, url: "https://www.chinabank.ph/"}
   - key: eastwest
     name: EastWest Bank
+    official_name: "East West Banking Corporation"
     aliases: [EastWest Bank, EW app]
     kind: bank
-    rails: instapay,pesonet,qrph
     x: eastwestbanker
     uptime:
       - {label: website, url: "https://www.eastwestbanker.com/"}
@@ -118,32 +119,32 @@ entities:
       - {label: news and advisories, url: "https://www.eastwestbanker.com/news-advisories"}
   - key: gotyme
     name: GoTyme Bank
+    official_name: "GoTyme Bank Corporation"
     aliases: [GoTyme, GoTyme Bank]
     kind: bank
-    rails: instapay,qrph
     x: gotymebank
     uptime:
       - {label: website, url: "https://www.gotyme.com.ph/"}
   - key: maribank
     name: MariBank (formerly SeaBank)
+    official_name: "MariBank Philippines Inc."
     aliases: [MariBank, Mari Bank]
     kind: bank
-    rails: instapay,qrph
     uptime:
       - {label: website, url: "https://www.maribank.ph/"}
   - key: gcash
     name: GCash (G-Xchange)
+    official_name: "G-Xchange, Inc."
     aliases: [G-Xchange, GCash app]
     kind: ewallet
-    rails: instapay,qrph
     x: gcashofficial
     uptime:
       - {label: website, url: "https://gcash.com/"}
   - key: maya
     name: Maya
+    official_name: "Maya Philippines, Inc."
     aliases: [PayMaya, Maya Bank, Maya app]
     kind: ewallet
-    rails: instapay,pesonet,qrph
     x: mayaofficialph
     uptime:
       - {label: website, url: "https://www.maya.ph/"}
@@ -151,14 +152,12 @@ entities:
     name: Philippine Clearing House Corporation
     aliases: [Philippine Clearing House]
     kind: operator
-    rails: pesonet
     uptime:
       - {label: website, url: "https://www.pchc.com.ph/"}
   - key: bancnet
     name: BancNet
     aliases: [Bancnet]
     kind: operator
-    rails: instapay
     uptime:
       - {label: website, url: "https://bancnet.com.ph/payment-services/"}
 

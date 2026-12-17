@@ -1,15 +1,19 @@
 """Official participant lists of the Philippine payment rails, published by the BSP, read with Claude.
 
-Source of truth: the PDFs at the URLs in SOURCES (bsp.gov.ph). How they get here:
-1. The importer first asks for each URL with the project's polite fetcher. bsp.gov.ph's robots.txt
-   currently disallows all automated readers except search engines, so this is refused, and we accept
-   that (no browser tricks in this public, scheduled project).
-2. A person downloads the same files from those links into data/bsp_lists/ (keeping the file names as
-   published), then runs `python -m outagewatch institutions-import`.
-Claude reads each PDF (formats change from time to time, so no hand-written table parser), using a fixed
-JSON schema. The result is written to institutions.csv (committed: public data, with source URL, file
-hash and the list's own "as of" date in institution_sources.csv). The collector reads that CSV; nothing
-here runs on a schedule.
+Source of truth: the PDFs at the URLs in SOURCES (bsp.gov.ph).
+
+Weekly refresh (`python -m outagewatch institutions-refresh`, .github/workflows/institutions.yml):
+1. Download the six PDFs: one plain request each, honest user agent, no retries. A refusal stops the
+   refresh (we never work around it).
+2. Compare each file's SHA-256 with institution_sources.csv. If nothing changed, stop: no AI cost.
+3. Otherwise Claude reads every list with a fixed JSON schema. Formats change from time to time, so
+   there's no hand-written table parser.
+4. Write institutions.csv and institution_sources.csv (URL, hash, the list's own "as of" date). The
+   workflow commits them, and the collector reads the CSV on its next run.
+
+Note: bsp.gov.ph's robots.txt asks crawlers other than search engines to stay out. The owner decided
+(2026-12-17) that six direct downloads of these specific public files, once a week, with an honest user
+agent, are acceptable. This is the only place the project makes that exception; nothing crawls the site.
 """
 from __future__ import annotations
 
@@ -67,7 +71,9 @@ def norm_key(name: str) -> str:
     s = unicodedata.normalize("NFKD", name)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     s = re.sub(r"\bdoing business (under|as)\b.*$|\(?\s*\bformerly\b.*$", "", s)
-    s = re.sub(r"\((?:a\s+)?(?:thrift|savings|rural|cooperative)\s+bank\)", " ", s)
+    # Parenthesised qualifiers and brands vary between lists ("(A Thrift Bank)", "(A Microfinance-Oriented
+    # Rural Bank)", "(GCash)"); two-letter country codes like "(HK)" are kept: they tell entities apart.
+    s = re.sub(r"\((?![a-z]{2}\))[^)]*\)", " ", s)
     s = s.replace("&", " and ")
     s = re.sub(r"\bphilippines\b", "philippine", s)
     s = re.sub(r"[^a-z0-9]+", " ", s).strip()
@@ -100,6 +106,43 @@ def _try_official(url: str) -> bytes | None:
             return r.content if r.status_code == 200 and r.content[:5] == b"%PDF-" else None
     except httpx.HTTPError:
         return None
+
+
+def download_lists(folder: Path | None = None, log=print) -> tuple[list[str], str]:
+    """Download every list into `folder`. Returns (keys whose file changed vs institution_sources.csv, error)."""
+    import httpx
+    folder = Path(folder or LIST_DIR)
+    folder.mkdir(parents=True, exist_ok=True)
+    known = {r["key"]: r["sha256"] for r in sources_as_of()}
+    changed = []
+    with httpx.Client(timeout=config.TIMEOUT_S, follow_redirects=True,
+                      headers={"User-Agent": config.USER_AGENT}) as c:
+        for key, label, url in SOURCES:
+            try:
+                r = c.get(url)
+            except httpx.HTTPError as e:
+                return changed, f"{label}: {type(e).__name__}; stopped (no retries)"
+            if r.status_code != 200 or r.content[:5] != b"%PDF-":
+                return changed, f"{label}: HTTP {r.status_code}, not a PDF; stopped (the site refused, not retried)"
+            (folder / local_name(url)).write_bytes(r.content)
+            sha = hashlib.sha256(r.content).hexdigest()
+            if known.get(key) != sha:
+                changed.append(key)
+            log(f"  {label}: {'CHANGED' if known.get(key) != sha else 'unchanged'} ({len(r.content)} bytes)")
+    return changed, ""
+
+
+def refresh(llm, folder: Path | None = None, log=print) -> str:
+    """Weekly job: download; if any list changed, re-read all of them with Claude. Returns a summary."""
+    changed, err = download_lists(folder, log)
+    if err:
+        return "refresh stopped: " + err
+    if not changed:
+        return "no change in the official lists"
+    res = import_lists(llm, folder, try_official=False, log=log)
+    remerge()
+    return (f"lists changed ({', '.join(changed)}): {res['institutions']} institutions re-read"
+            + (f"; could not read: {[m[0] for m in res['missing']]}" if res["missing"] else ""))
 
 
 def import_lists(llm, folder: Path | None = None, try_official: bool = True, log=print) -> dict:
@@ -148,8 +191,11 @@ def import_lists(llm, folder: Path | None = None, try_official: bool = True, log
             if row["name"].isupper() and not name.isupper():
                 row["name"] = name  # mixed case reads better than ALL CAPS
             row["category"] = row["category"] or p["category"].strip()
-    if sources:
+    if sources and not missing:  # never replace a full table with a partial one
         _write(merged, sources)
+        remerge()
+    elif sources:
+        log("  some lists could not be read: institutions.csv left unchanged")
     return {"institutions": len(merged), "sources": sources, "missing": missing}
 
 
@@ -163,6 +209,25 @@ def _write(merged: dict, sources: list) -> None:
         w = csv.DictWriter(f, fieldnames=["key", "rail", "url", "as_of", "count", "sha256", "list_title"])
         w.writeheader()
         w.writerows(sources)
+
+
+def remerge(path: Path | None = None) -> int:
+    """Re-key institutions.csv with the current norm_key (after improving it) without calling Claude again."""
+    p = Path(path or INSTITUTIONS_CSV)
+    merged: dict[str, dict] = {}
+    with p.open(encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            row = merged.setdefault(norm_key(r["name"]), {"name": r["name"], "category": r["category"], "rails": []})
+            row["rails"] += [x for x in r["rails"].split(";") if x and x not in row["rails"]]
+            if len(r["name"]) > len(row["name"]) and "(" not in r["name"]:
+                row["name"] = r["name"]
+    with p.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["name", "norm_key", "category", "rails"])
+        order = [x for x, _, _ in SOURCES]
+        for k, r in sorted(merged.items(), key=lambda kv: kv[1]["name"].lower()):
+            w.writerow([r["name"], k, r["category"], ";".join(sorted(r["rails"], key=order.index))])
+    return len(merged)
 
 
 def load(path: Path | None = None) -> dict[str, dict]:

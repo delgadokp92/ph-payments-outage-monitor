@@ -282,7 +282,7 @@ def test_institution_lists_import_and_official_rails(tmp_path, monkeypatch):
     folder = tmp_path / "lists"
     folder.mkdir()
     (folder / "InstaPay Participants.pdf").write_bytes(b"%PDF-1.7 instapay")
-    # PESONet not downloaded: reported as missing, the rest still imported
+    # PESONet missing: reported, and the table is NOT replaced by a partial one
 
     class ListLLM:
         def json(self, *, model, content, **kw):
@@ -293,9 +293,12 @@ def test_institution_lists_import_and_official_rails(tmp_path, monkeypatch):
                     {"model": model, "input": 5000, "output": 300}, "")
 
     res = institutions.import_lists(ListLLM(), folder, try_official=False, log=lambda *_: None)
-    assert res["institutions"] == 2 and len(res["missing"]) == 1
+    assert len(res["missing"]) == 1 and not institutions.INSTITUTIONS_CSV.exists()
+    (folder / "PESONet Participants.pdf").write_bytes(b"%PDF-1.7 pesonet")
+    res = institutions.import_lists(ListLLM(), folder, try_official=False, log=lambda *_: None)
+    assert res["institutions"] == 2 and res["missing"] == []
     table = institutions.load()
-    assert table[institutions.norm_key("G-Xchange Incorporated")]["rails"] == ["instapay"]
+    assert table[institutions.norm_key("G-Xchange Incorporated")]["rails"] == ["instapay", "pesonet"]
     assert institutions.sources_as_of()[0]["as_of"] == "31 October 2026"
 
     tf = tmp_path / "targets.yaml"
@@ -309,5 +312,46 @@ def test_institution_lists_import_and_official_rails(tmp_path, monkeypatch):
     with session(db) as s:
         collect.sync_targets(s, tf)
         ents = {e.key: e for e in s.scalars(select(Entity))}
-        assert ents["gcash"].rails == "instapay" and ents["gcash"].rails_source == "official"
+        assert ents["gcash"].rails == "instapay,pesonet" and ents["gcash"].rails_source == "official"
         assert ents["other"].rails == "" and ents["other"].rails_source == ""  # never from guesses
+
+
+def test_alert_lifecycle_news_expires_and_restored_notice_closes(tmp_path):
+    """A news-only alert closes once the story is older than ADVISORY_WINDOW_H; a later 'restored' story
+    closes it straight away. Closed alerts get a public reason."""
+    from datetime import timedelta
+    from sqlalchemy import select
+    from outagewatch import detect
+    from outagewatch.db import AILabel, Entity, Incident, NewsItem, NewsSource, Run, init_db, session, utcnow
+    db = f"sqlite:///{tmp_path / 'l.db'}"
+    init_db(db)
+    with session(db) as s:
+        ent = Entity(key="bpi", name="BPI", kind="bank", active=True)
+        s.add_all([ent, NewsSource(key="n", name="Paper", url="https://n.example/rss", active=True, baselined=True)])
+        s.flush()
+
+        def story(title, cat, hours_ago):
+            n = NewsItem(source_key="n", fingerprint=title, title=title, url="https://n.example/" + title[:5],
+                         found_at=utcnow() - timedelta(hours=hours_ago), is_baseline=False, hint=True)
+            s.add(n); s.flush()
+            s.add(AILabel(item_kind="news", item_id=str(n.id), model="m", prompt_version="v", category=cat,
+                          entity_key="bpi"))
+            s.flush()
+
+        story("BPI glitch delays transfers", "service_problem", 1)
+        run = Run(started_at=utcnow(), finished_at=utcnow()); s.add(run); s.flush()
+        detect.update_incidents(s, run)
+        inc = s.scalars(select(Incident)).one()
+        assert inc.status == "reported" and inc.level == "in_news"
+        story("BPI says transfers restored", "restored", 0.5)
+        detect.update_incidents(s, run)
+        assert inc.status == "resolved" and json.loads(inc.evidence)["resolved_reason"] == "restored_notice"
+
+    with session(db) as s:  # an old story (past the window) never opens an alert
+        for i in s.scalars(select(Incident)):
+            s.delete(i)
+        for n in s.scalars(select(NewsItem)):
+            n.found_at = utcnow() - timedelta(hours=7)
+        run = Run(started_at=utcnow(), finished_at=utcnow()); s.add(run); s.flush()
+        detect.update_incidents(s, run)
+        assert s.scalars(select(Incident)).first() is None

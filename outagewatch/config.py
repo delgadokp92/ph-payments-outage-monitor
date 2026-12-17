@@ -67,7 +67,13 @@ PER_HOST_DELAY_S = _float("OW_PER_HOST_DELAY", 10)
 # Detection thresholds (see detect.py)
 DOWN_CONSECUTIVE = _int("OW_DOWN_CONSECUTIVE", 2)  # failed checks in a row before "suspected"
 UP_CONSECUTIVE = _int("OW_UP_CONSECUTIVE", 2)  # good checks in a row before "resolved"
-ADVISORY_WINDOW_H = _int("OW_ADVISORY_WINDOW_H", 12)  # advisory this recent can confirm a suspicion
+# Evidence lifetime: an outage notice or news story keeps an alert open (and can confirm one) for at most this
+# long after we first saw it, unless a newer "restored" notice ends it earlier. See detect.py "Lifecycle".
+ADVISORY_WINDOW_H = _int("OW_ADVISORY_WINDOW_H", 6)
+# Once open, a reports-only alert stays open while the last hour still has at least this many reports
+# (hysteresis: it opens at X_SPIKE_MIN, so it doesn't flicker on and off around the threshold).
+X_SPIKE_HOLD = _int("OW_X_SPIKE_HOLD", 4)
+RECENT_RESOLVED_H = _int("OW_RECENT_RESOLVED_H", 6)  # resolved alerts stay on the front page this long
 SELF_FAIL_PCT = _int("OW_SELF_FAIL_PCT", 50)  # if more targets than this % fail at once, blame our network
 FALSE_ALARM_QUIET_H = _int("OW_FALSE_ALARM_QUIET_H", 6)  # after a false alarm, reports alone don't re-open
 NETWORK_MIN_ENTITIES = _int("OW_NETWORK_MIN_ENTITIES", 3)  # simultaneous suspects => possible rail-wide issue

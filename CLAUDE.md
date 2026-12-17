@@ -26,6 +26,7 @@ wording, levels or AI prompts.
 .venv/Scripts/python -m outagewatch ai-status              # AI settings + spend; never calls Claude
 .venv/Scripts/python -m outagewatch false-alarm <id> "reason"  # public correction (kept visible)
 .venv/Scripts/python -m outagewatch institutions-import    # BSP participant-list PDFs -> institutions.csv (Claude)
+.venv/Scripts/python -m outagewatch institutions-refresh  # weekly: download lists, re-read only if changed
 .venv/Scripts/python -m outagewatch institutions-match     # suggest official_name values for targets.yaml
 .venv/Scripts/streamlit run streamlit_app.py               # dashboard on :8501 (?lang=fil, ?admin=1)
 ```
@@ -52,7 +53,7 @@ The X and AI steps are wrapped so their failures never stop uptime monitoring or
 
 **Check states** (`uptime.classify`): `up`, `slow` (> `OW_SLOW_MS`), `down` (timeout, connection error, 5xx), `blocked`, `error` (4xx, or a broken TLS chain on their side, e.g. BancNet's), `skipped` (robots). **Only `down` can open an incident.** `blocked`, `error` and `skipped` are shown as "no usable data" and never open or close anything. Keep that separation: a site that dislikes bots is not an outage.
 
-**Detection** (`detect.py`, whose docstring has the rules). An entity is `suspected` when any uptime target is `down` `OW_DOWN_CONSECUTIVE` times in a row. It becomes `confirmed` when a non-baseline outage advisory from the same entity also appeared within `OW_ADVISORY_WINDOW_H`. It is `reported` when there's an unplanned outage advisory but the checks are fine; app and rail problems are invisible to website checks. It is `resolved` when no `down` result appears in the last `OW_UP_CONSECUTIVE` checks. If more than `OW_SELF_FAIL_PCT`% of judged targets are down in one run, the monitor blames its own network (`Run.self_suspect`). That run is then excluded from detection and from `recent_checks`. The dashboard shows a "possible rail-wide issue" banner when at least `OW_NETWORK_MIN_ENTITIES` institutions are affected at once.
+**Detection** (`detect.py`, whose docstring has the rules). An entity is `suspected` when any uptime target is `down` `OW_DOWN_CONSECUTIVE` times in a row. It becomes `confirmed` when a non-baseline outage advisory from the same entity also appeared within `OW_ADVISORY_WINDOW_H`. It is `reported` when there's an unplanned outage advisory but the checks are fine; app and rail problems are invisible to website checks. It is `resolved` when no live signal is left. Notices and news count for `OW_ADVISORY_WINDOW_H` (6 h). Reports count while the last hour still has `OW_X_SPIKE_HOLD` of them. A newer "restored" notice or news story closes the incident early. Resolved alerts stay on the front page for `OW_RECENT_RESOLVED_H` with a public reason; see "Lifecycle" in the detect.py docstring. If more than `OW_SELF_FAIL_PCT`% of judged targets are down in one run, the monitor blames its own network (`Run.self_suspect`). That run is then excluded from detection and from `recent_checks`. The dashboard shows a "possible rail-wide issue" banner when at least `OW_NETWORK_MIN_ENTITIES` institutions are affected at once.
 
 **AI step** (`ai.py`). This is a fixed processing step, not a free-roaming agent.
 - **Labelling:** Claude Haiku labels new X posts and keyword-prefiltered news headlines (`news.hint`) into `ai_label`: category, institution (a tracked entity key, `rails`, or other), channels, symptoms, language, a personal-info flag, confidence, and a scrubbed summary. Raw rows are never changed.
@@ -69,7 +70,8 @@ The X and AI steps are wrapped so their failures never stop uptime monitoring or
 
 **Institutions** (`institutions.py`):
 - **Source:** the official BSP participant-list PDFs (InstaPay, PESONet, QR Ph P2P/P2M, Bills Pay, eGovPay).
-- **Access:** bsp.gov.ph's robots.txt disallows automated readers. The importer asks politely, then reads copies a person downloaded into `data/bsp_lists/`. Never add a browser workaround here.
+- **Access:** bsp.gov.ph's robots.txt disallows automated readers. The owner decided on 2026-12-17 to allow one exception: six direct downloads of these public PDFs once a week, with an honest user agent and no retries. A refusal stops the refresh. Nothing else on that site is fetched; never add a browser workaround.
+- **Weekly refresh:** `institutions-refresh`, run by `.github/workflows/institutions.yml` (Mondays 06:17 PHT). Claude re-reads the lists only when a file's hash changes; the workflow then commits the CSVs.
 - **Import:** Claude extracts the names into the committed `institutions.csv` and `institution_sources.csv` (URL, file hash, the list's as-of date).
 - **Rails shown:** a tracked entity's rails come **only** from that CSV, via `official_name` in `targets.yaml`. The `rails:` keys in targets.yaml are ignored.
 

@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     xr.add_argument("key")
     ii = sub.add_parser("institutions-import", help="read the BSP participant-list PDFs with Claude -> institutions.csv")
     ii.add_argument("--dir", default=None, help="folder with the downloaded PDFs (default data/bsp_lists)")
+    sub.add_parser("institutions-refresh", help="weekly: download the BSP lists; re-read with Claude only if changed")
     sub.add_parser("institutions-match", help="suggest official_name values for targets.yaml entities")
     fa = sub.add_parser("false-alarm", help="mark an incident as a false alarm, with a public reason")
     fa.add_argument("incident_id", type=int)
@@ -75,6 +76,14 @@ def main(argv: list[str] | None = None) -> int:
             for label, url, where in res["missing"]:
                 print(f"  {label}: {url}\n    -> {where}")
         print("Next: python -m outagewatch institutions-match")
+    elif a.cmd == "institutions-refresh":
+        from . import ai, institutions
+        if not config.AI_KEY_SET:
+            print("Set ANTHROPIC_API_KEY first: Claude reads the PDFs when they change.")
+            return 1
+        msg = institutions.refresh(ai.ClaudeLLM())
+        print(msg)
+        return 1 if msg.startswith("refresh stopped") else 0
     elif a.cmd == "institutions-match":
         import yaml
         from . import institutions
@@ -87,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
             ok = institutions.norm_key(cur) in table if cur else False
             if ok:
                 print(f"{e['key']:<14} OK   {cur}")
+            elif e.get("kind") in ("operator", "rail"):
+                print(f"{e['key']:<14} n/a  (operator / rail: not on participant lists)")
             else:
                 sugg = institutions.suggest(cur or e["name"], table) or institutions.suggest(
                     (e.get("aliases") or [e["name"]])[0], table)

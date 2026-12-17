@@ -117,6 +117,16 @@ def template(level: str, name: str, ev: dict, since_pht: str) -> dict:
         en = (f"{name}: false alarm", ev.get("correction") or "We checked, and this alert was wrong.")
         fil = (f"{name}: maling alerto", ev.get("correction") or "Sinuri namin at mali ang alertong ito.")
     else:  # resolved
-        en = (f"{name}: back to normal", f"The signals we watch for {name} are back to normal.")
-        fil = (f"{name}: balik na sa normal", f"Balik na sa normal ang mga senyales na binabantayan namin para sa {name}.")
+        why = ev.get("resolved_reason", "")
+        en_why, fil_why = {
+            "restored_notice": (f"{name} or the news reports that service is restored.",
+                                f"Ayon sa {name} o sa balita, naayos na ang serbisyo."),
+            "website_back": (f"{name}'s website is responding to our checks again.",
+                             f"Tumutugon na ulit ang website ng {name} sa aming pagsusuri."),
+            "reports_normal": (f"Problem reports about {name} are back to normal levels.",
+                               f"Balik na sa normal ang dami ng ulat ng problema tungkol sa {name}."),
+        }.get(why, (f"No new reports, notices or news about problems at {name} for a while.",
+                    f"Wala nang bagong ulat, abiso o balita tungkol sa problema sa {name}."))
+        en = (f"{name}: back to normal", en_why + " If you still have a problem, contact them directly.")
+        fil = (f"{name}: balik na sa normal", fil_why + " Kung may problema ka pa rin, direktang kontakin sila.")
     return {"headline_en": en[0], "body_en": en[1], "headline_fil": fil[0], "body_fil": fil[1]}

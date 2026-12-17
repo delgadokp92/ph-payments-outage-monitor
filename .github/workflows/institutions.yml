@@ -1,0 +1,45 @@
+name: institutions
+
+# Weekly refresh of the official BSP participant lists (InstaPay, PESONet, QR Ph, Bills Pay PH, eGovPay).
+# Downloads six PDFs once (honest user agent, no retries). Only if one changed does Claude re-read them;
+# the updated institutions.csv / institution_sources.csv are then committed, and the collector picks them
+# up on its next run. Needs the ANTHROPIC_API_KEY secret. Also runnable by hand (Actions -> Run workflow).
+on:
+  schedule:
+    - cron: "17 22 * * 0"  # Sundays 22:17 UTC = Mondays 06:17 PHT
+  workflow_dispatch: {}
+
+concurrency:
+  group: institutions
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # to commit the refreshed CSVs
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Download lists, re-read if changed
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OW_CONTACT_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: python -m outagewatch institutions-refresh
+      - name: Commit changes
+        run: |
+          if git diff --quiet -- institutions.csv institution_sources.csv; then
+            echo "No change."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add institutions.csv institution_sources.csv
+            git commit -m "Refresh official participant lists"
+            git push
+          fi

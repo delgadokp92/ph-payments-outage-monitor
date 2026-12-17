@@ -1,0 +1,18 @@
+# Look of the public dashboard. Status colours (green/amber/red) are reserved for alert levels and always come
+# with an icon and words; the accent blue is only for links, controls and counts.
+[theme]
+base = "light"
+primaryColor = "#2556c4"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f9"
+textColor = "#1b2232"
+font = "sans-serif"
+baseRadius = "0.6rem"
+borderColor = "#e3e7ee"
+showWidgetBorder = true
+
+[client]
+toolbarMode = "minimal"  # no "Deploy" button / developer menu for visitors
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,7 @@
+key,rail,url,as_of,count,sha256,list_title
+instapay,InstaPay,https://www.bsp.gov.ph/PaymentAndSettlement/InstaPay%20Participants.pdf,31 October 2026,98,5f375204585add859015c4087f6456611a769e04ccfb4f70907674df663a6e80,InstaPay ACH Participants
+pesonet,PESONet,https://www.bsp.gov.ph/PaymentAndSettlement/PESONet%20Participants.pdf,31 October 2026,124,b83240e5cf4d5028c7db4f64082422a6ce4605bfce497eff4d3f71c6c66c486d,PESONet ACH Participants
+qrph_p2p,QR Ph P2P,https://www.bsp.gov.ph/PaymentAndSettlement/QR%20Ph%20P2P%20Participants.pdf,31 October 2026,69,0750b90b4c8361aebe85a4d6531a75a8ba632c217374f5477978056bef018468,InstaPay QR Participants
+qrph_p2m,QR Ph P2M,https://www.bsp.gov.ph/PaymentAndSettlement/QR%20Ph%20P2M%20Participants.pdf,31 October 2026,55,f76c876e13856ef6703d0d76675f0b0dfd7a959527f50eb59a39ad5c14989ea9,QR Ph Participants
+billspay,Bills Pay PH,https://www.bsp.gov.ph/PaymentAndSettlement/Bills%20Pay%20Ph%20Participants.pdf,31 October 2026,33,0f848313d75d7cbfb3d875b6abfe1f5a04dd01a658af067356572eec35131465,Bills Pay PH Participants
+egovpay,eGovPay,https://www.bsp.gov.ph/PaymentAndSettlement/EGov%20Pay%20Participants.pdf,31 October 2026,8,db8983118beb456385f6df8bd8072ddeaa74d037e5a29f3a71371079d9a51188,eGovPay Participants

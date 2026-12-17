@@ -11,6 +11,15 @@ closes an alert.
   as a service problem, while our checks see nothing wrong. Expires after ADVISORY_WINDOW_H.
 - confirmed: two independent signals: down + (advisory or news or spike), or (advisory or news) + spike.
 - resolved: no uptime target "down" in its last UP_CONSECUTIVE checks and no other signal left.
+
+Lifecycle (so the public never sees stale alerts as current):
+- An alert stays open only while a signal is live. Notices and news count for ADVISORY_WINDOW_H (6 h)
+  after we first saw them; reports while the last hour still has >= X_SPIKE_HOLD of them (lower than
+  the opening threshold, so it doesn't flicker); a website while its checks fail.
+- A newer "restored / resolved / back to normal" notice from the institution, or a news story the AI
+  labels "restored", closes it early (unless the website is still down or reports are still spiking).
+- Closed alerts show on the front page as "recently resolved" for RECENT_RESOLVED_H, then only in History.
+  Every alert carries `last_signal` (when we last saw evidence) and, once closed, `resolved_reason`.
 - false_alarm: set by hand (`python -m outagewatch false-alarm`), with a public reason.
 "blocked", "error" and "skipped" checks never open or close anything.
 If most targets fail in the same run, the problem is probably our own connection (Run.self_suspect),
@@ -23,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from datetime import timedelta
 
@@ -33,6 +43,8 @@ from . import config
 from .db import AILabel, Advisory, Check, Entity, Incident, NewsItem, NewsSource, Run, XPost, utcnow
 from .uptime import FAILING
 
+RESTORED_RE = re.compile(r"\b(restored|resolved|back to normal|fully operational|now (available|accessible)|"
+                         r"up and running|balik na|naayos na|maayos na)\b", re.I)
 OPEN = ("suspected", "confirmed", "reported")
 CLOSED = ("resolved", "false_alarm")
 RANK = {"reported": 0, "suspected": 1, "confirmed": 2}
@@ -89,16 +101,24 @@ def complaint_spike(s: Session, entity_id: int | None, now, reports: dict | None
     return last_hour if last_hour >= config.X_SPIKE_RATIO * (prior / hours) else 0
 
 
-def _news_for(s: Session, ent: Entity, since) -> list[dict]:
+def _news_for(s: Session, ent: Entity, since, category: str = "service_problem") -> list[dict]:
     rows = s.execute(
         select(NewsItem, NewsSource.name)
         .join(AILabel, and_(AILabel.item_kind == "news", AILabel.item_id == func_str(NewsItem.id)))
         .join(NewsSource, NewsSource.key == NewsItem.source_key)
-        .where(AILabel.category == "service_problem", AILabel.entity_key == ent.key,
+        .where(AILabel.category == category, AILabel.entity_key == ent.key,
                NewsItem.is_baseline.is_(False), NewsItem.found_at >= since)
         .order_by(NewsItem.found_at.desc())
     ).all()
     return [{"title": n.title, "url": n.url, "source": src, "found_at": n.found_at.isoformat()} for n, src in rows]
+
+
+def _as_dt(v):
+    from datetime import datetime
+    try:
+        return v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
 
 
 def func_str(col):
@@ -155,9 +175,13 @@ def update_incidents(s: Session, run: Run) -> None:
                 Advisory.is_baseline.is_(False), Advisory.found_at >= window,
             ).order_by(Advisory.found_at.desc())
         ))
+        restored_advs = [a for a in advs if RESTORED_RE.search(a.title)]
+        advs = [a for a in advs if a not in restored_advs]
         unplanned = [a for a in advs if not a.planned]
         planned = [a for a in advs if a.planned]
         news = _news_for(s, ent, window)
+        restored_times = [a.found_at for a in restored_advs] + [
+            pd for pd in (_as_dt(n["found_at"]) for n in _news_for(s, ent, window, "restored")) if pd]
         inc = s.scalars(
             select(Incident).where(Incident.entity_id == ent.id, Incident.status.in_(OPEN))
             .order_by(Incident.opened_at.desc())
@@ -165,6 +189,17 @@ def update_incidents(s: Session, run: Run) -> None:
 
         spike = complaint_spike(s, ent.id, now, reports)
         mine = reports.get(ent.id, [])
+        last_hour = sum(1 for r in mine if r[0] >= now - timedelta(hours=1))
+        if not spike and inc is not None and last_hour >= config.X_SPIKE_HOLD and RANK.get(inc.status) is not None \
+                and (inc.level == "user_reports" or json.loads(inc.evidence or "{}").get("spike")):
+            spike = last_hour  # hysteresis: an open reports alert stays open while reports are still elevated
+        # The institution (or news) says it's fixed, after the latest problem notice: close, unless the
+        # website is still down or reports are still spiking.
+        problem_times = [a.found_at for a in unplanned] + [t for t in (_as_dt(n["found_at"]) for n in news) if t]
+        restored_at = max(restored_times) if restored_times else None
+        if restored_at and (not problem_times or restored_at >= max(problem_times)) and not down_notes \
+                and not complaint_spike(s, ent.id, now, reports):
+            unplanned, news, spike = [], [], 0
         day = [r for r in mine if r[0] >= now - timedelta(hours=24)]
         spike_note = f"{spike} problem reports on X in the last hour (well above usual)"
         news_note = f'News: "{news[0]["title"]}" ({news[0]["source"]})' if news else ""
@@ -211,6 +246,9 @@ def update_incidents(s: Session, run: Run) -> None:
                 "channels": dict(channels.most_common(5)),
                 "symptoms": dict(Counter(x for _, _, sy in day for x in sy.split(",") if x).most_common(5)),
                 "x_search": searches.get(ent.key, ""),
+                "last_signal": max([now] if (down_notes or spike) else
+                                   [a.found_at for a in advs] + [t for t in (_as_dt(n["found_at"]) for n in news) if t]
+                                   or [now]).isoformat(),
             }
             key = json.dumps({"status": status, "level": level, "down": down_notes,
                               "adv": [a["url"] for a in ev["advisories"]], "news": [x["url"] for x in news[:5]],
@@ -224,8 +262,18 @@ def update_incidents(s: Session, run: Run) -> None:
             inc.evidence = json.dumps(ev, default=str)
             inc.evidence_hash = hashlib.sha256(key.encode()).hexdigest()
         elif inc is not None and not any_recent_down:
+            ev = json.loads(inc.evidence or "{}")
+            if restored_at:
+                ev["resolved_reason"] = "restored_notice"
+            elif ev.get("down") and not (ev.get("advisories") or ev.get("news") or ev.get("spike")):
+                ev["resolved_reason"] = "website_back"
+            elif ev.get("spike") and not (ev.get("advisories") or ev.get("news")):
+                ev["resolved_reason"] = "reports_normal"
+            else:
+                ev["resolved_reason"] = "no_new_signal"
+            inc.evidence = json.dumps(ev, default=str)
             inc.status, inc.closed_at, inc.updated_at, inc.level = "resolved", now, now, "resolved"
-            inc.evidence_hash = hashlib.sha256(b"resolved").hexdigest()
+            inc.evidence_hash = hashlib.sha256(f"resolved:{ev['resolved_reason']}".encode()).hexdigest()
     s.flush()
 
 
