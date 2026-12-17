@@ -433,3 +433,29 @@ def test_head_mode_targets_never_download(tmp_path):
     run = run_once(f, f"sqlite:///{tmp_path / 'h.db'}", tf, news_file=tmp_path / "none.yaml")
     assert ("HEAD", "/files/report.pdf") in seen and ("GET", "/files/report.pdf") not in seen
     assert ("GET", "/") in seen and run.failures == 0
+
+
+def test_trial_report_and_replay(aienv):
+    """The daily report sums up a day without copying post text; replay counts alerts per threshold offline."""
+    from datetime import timedelta
+    from outagewatch import trial
+    from outagewatch.db import Entity, XPost, session, utcnow
+    llm, x, feed, run, db = aienv
+    x.n = 3
+    run()  # one collector run: X posts + AI labels exist
+    with session(db) as s:
+        gid = s.scalars(__import__("sqlalchemy").select(Entity).where(Entity.key == "gcash")).one().id
+        now = utcnow()
+        for i in range(12):  # a burst two days ago: 12 reports within an hour, nothing before it
+            s.add(XPost(id=f"burst{i}", query_key="gcash", kind="complaint", entity_id=gid,
+                        created_at=now - timedelta(days=2, minutes=5 * i), text=""))
+    with session(db) as s:
+        day = (utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d")
+        row = trial.save_report(s, day)
+        d = json.loads(row.data)
+        assert d["day"] == day and "x_day" in d["spend"] and isinstance(d["failing"], list)
+        assert all(isinstance(i, str) for i in d["sample_post_ids"]) and "text" not in json.dumps(d["sample_post_ids"])
+        assert trial.save_report(s, day).id == row.id  # one row per day, re-runs update it
+        r = trial.replay(s, days=3, thresholds=(6, 8, 15))
+    assert sum(len(v) for v in r["by_threshold"][6].values()) >= 1
+    assert sum(len(v) for v in r["by_threshold"][15].values()) == 0

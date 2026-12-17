@@ -36,7 +36,7 @@ queries:
     tested: "mostly real complaints on x.com (2026-12-16)"
   - key: maya
     entity: maya
-    enabled: false  # 2026-12-16: v1 ("maya app" OR paymaya OR @mayaofficialph) was noisy on x.com; re-test v2
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     # v2: only terms that mean the e-wallet/bank; "maya app" dropped (Autodesk Maya, games, names).
     query: (paymaya OR @mayaofficialph OR "maya wallet" OR "maya bank" OR "maya account" OR "sa maya") {FAIL} {NOISE} -autodesk -blender -render -3d
     tested: "v1 noisy (2026-12-16)"
@@ -67,36 +67,36 @@ queries:
     tested: ""
   - key: pnb
     entity: pnb
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: ("pnb digital" OR "pnb app" OR "pnb philippines") {FAIL} {NOISE} -india  # Punjab National Bank
     tested: ""
   - key: securitybank
     entity: securitybank
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: ("security bank app" OR "security bank online" OR securitybank) {FAIL} {NOISE}
     tested: ""
   - key: rcbc
     entity: rcbc
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: (rcbc OR @askRCBC) {FAIL} {NOISE}
     tested: ""
   - key: chinabank
     entity: chinabank
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: (chinabank OR @chinabankph) {FAIL} {NOISE}
     tested: ""
   - key: eastwest
     entity: eastwest
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: ("eastwest bank" OR "eastwest app" OR @eastwestbanker) {FAIL} {NOISE}
     tested: ""
   - key: gotyme
     entity: gotyme
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: (gotyme OR @gotymebank) {FAIL} {NOISE}
     tested: ""
   - key: maribank
     entity: maribank
-    enabled: false
+    enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
     query: (maribank OR seabank) {FAIL} {NOISE} -singapore  # MariBank also operates in Singapore
     tested: ""

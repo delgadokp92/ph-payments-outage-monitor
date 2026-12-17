@@ -62,5 +62,7 @@ Database changes only ever add tables or columns (`db._ADDED_COLUMNS`), so older
 python -m outagewatch false-alarm <id> "<public reason>"   # correct a wrong alert (stays visible)
 python -m outagewatch institutions-refresh                  # refresh the BSP lists now
 python -m outagewatch ai-status                             # AI settings and spend
+python -m outagewatch trial-report [--day YYYY-MM-DD]       # accuracy-trial report (daily workflow does this)
+python -m outagewatch replay --days 14 --thresholds 6,8,10 # what other alert thresholds would have done
 python -m outagewatch --version
 ```

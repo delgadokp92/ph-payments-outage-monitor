@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -28,6 +29,12 @@ def main(argv: list[str] | None = None) -> int:
     ii = sub.add_parser("institutions-import", help="read the BSP participant-list PDFs with Claude -> institutions.csv")
     ii.add_argument("--dir", default=None, help="folder with the downloaded PDFs (default data/bsp_lists)")
     sub.add_parser("institutions-refresh", help="weekly: download the BSP lists; re-read with Claude only if changed")
+    tr = sub.add_parser("trial-report", help="write the accuracy-trial report for one PHT day (default: yesterday)")
+    tr.add_argument("--day", help="YYYY-MM-DD (Philippine time)")
+    rp = sub.add_parser("replay", help="re-run the report rule on stored data with other thresholds (offline)")
+    rp.add_argument("--days", type=int, default=14)
+    rp.add_argument("--thresholds", default="6,8,10", help="reports per hour, comma-separated")
+    rp.add_argument("--ratio", type=float, default=None, help="times the usual rate (default: current setting)")
     sub.add_parser("institutions-match", help="suggest official_name values for targets.yaml entities")
     fa = sub.add_parser("false-alarm", help="mark an incident as a false alarm, with a public reason")
     fa.add_argument("incident_id", type=int)
@@ -86,13 +93,37 @@ def main(argv: list[str] | None = None) -> int:
         ok, msg = institutions.refresh(ai.ClaudeLLM())
         print(msg)
         try:  # record the outcome for the admin health view (the workflow sets OW_DATABASE_URL)
-            from .db import JobLog, init_db, session
-            init_db()
-            with session() as s:
-                s.add(JobLog(job="bsp_lists", ok=ok, note=msg[:2000]))
+            from . import db as dbm
+            dbm.init_db()
+            with dbm.session() as s:
+                s.add(dbm.JobLog(job="bsp_lists", ok=ok, note=msg[:2000]))
         except Exception as e:
             print(f"(could not record the outcome in the database: {type(e).__name__})")
         return 0 if ok else 1
+    elif a.cmd == "trial-report":
+        from . import db as dbm, trial
+        dbm.init_db()
+        with dbm.session() as s:
+            row = trial.save_report(s, a.day)
+            d = json.loads(row.data)
+        print(f"trial report {d['day']}: {len(d['alerts_opened'])} opened, {len(d['alerts_ended'])} ended, "
+              f"X ${d['spend']['x_day']:.2f}, AI ${d['spend']['ai_day']:.3f}, {len(d['failing'])} failing, "
+              f"{len(d['sample_post_ids'])} posts to review")
+    elif a.cmd == "replay":
+        from . import db as dbm, trial
+        dbm.init_db()
+        ths = [int(x) for x in a.thresholds.split(",") if x.strip()]
+        with dbm.session() as s:
+            r = trial.replay(s, a.days, ths, a.ratio)
+        print(f"Replay of the last {r['days']} days ({r['reports_counted']} problem reports, ratio x{r['ratio']:g}); "
+              "offline, no X or Claude calls.")
+        for th, per in r["by_threshold"].items():
+            n = sum(len(v) for v in per.values())
+            print(f"  {th:>3} reports/hour -> {n} alerts from reports" + (":" if per else ""))
+            for name, when in sorted(per.items(), key=lambda kv: -len(kv[1])):
+                print(f"        {name}: {len(when)} ({', '.join(when[:6])}{' ...' if len(when) > 6 else ''})")
+        print(f"  Not affected by the threshold: {r['unplanned_notices']} unplanned outage notices, "
+              f"{r['problem_news']} problem news stories. Alerts actually opened: {r['actual_alerts']}.")
     elif a.cmd == "institutions-match":
         import yaml
         from . import institutions

@@ -229,6 +229,15 @@ class JobLog(Base):
     note: Mapped[str] = mapped_column(Text, default="")
 
 
+class TrialReport(Base):
+    """One day's accuracy-trial report (outagewatch.trial), one row per PHT day; shown in the admin tab."""
+    __tablename__ = "trial_report"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD, Philippine time
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    data: Mapped[str] = mapped_column(Text, default="{}")  # JSON; posts by id only (text stays subject to blanking)
+
+
 _engines: dict[str, object] = {}
 
 

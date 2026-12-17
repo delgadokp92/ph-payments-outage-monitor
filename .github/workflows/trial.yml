@@ -1,0 +1,38 @@
+name: trial-report
+
+# Accuracy trial: once a day (08:00 PHT) write yesterday's report (alerts, spend, failing parts, a sample of
+# labelled posts) to the database. Read it in the admin tab -> Trial. Never calls X or Claude.
+on:
+  schedule:
+    - cron: "0 0 * * *"  # 00:00 UTC = 08:00 PHT
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "PHT day YYYY-MM-DD (empty = yesterday)"
+        required: false
+        default: ""
+
+concurrency:
+  group: trial-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Write the trial report
+        env:
+          OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}
+          DAY: ${{ inputs.day }}
+        run: python -m outagewatch trial-report ${DAY:+--day "$DAY"}
+      - name: Replay thresholds (last 14 days, offline)
+        env:
+          OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}
+        run: python -m outagewatch replay --days 14

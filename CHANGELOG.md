@@ -7,6 +7,27 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.2.0 (2026-12-17)
+
+**Dashboard**
+- Small line charts of problem reports per hour for each institution, with a dashed "alert level" line.
+  People can see there are reports even when there isn't an alert.
+- Coverage labels:
+  - Rows say "limited coverage" where we can't search X, or can't read the website or notices.
+  - The summary says "in the sources we monitor".
+  - The About tab has a table of what we can see for each institution.
+
+**X searches**
+- Switched on for Maya, PNB, Security Bank, RCBC, China Bank, EastWest, GoTyme and MariBank.
+
+**Accuracy trial**
+- A daily trial report (`trial-report`, workflow at 08:00 PHT), shown in admin → Trial.
+- `replay --days 14` re-runs the report rule offline with other thresholds.
+- `docs/trial-log.md`.
+
+**Fix**
+- The `x-plan` and `ai-status` commands crashed after the 2.1.0 change.
+
 ## 2.1.3 (2026-12-17)
 
 - The page opens in English. Filipino appears only when chosen with the toggle or linked with `?lang=fil`.
