@@ -13,7 +13,9 @@ from .fetch import Fetcher
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import __version__
     p = argparse.ArgumentParser(prog="outagewatch")
+    p.add_argument("--version", action="version", version=f"outagewatch {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("collect", help="poll every target once and update incidents")
     sub.add_parser("sync-targets", help="load targets.yaml into the DB")
@@ -81,9 +83,16 @@ def main(argv: list[str] | None = None) -> int:
         if not config.AI_KEY_SET:
             print("Set ANTHROPIC_API_KEY first: Claude reads the PDFs when they change.")
             return 1
-        msg = institutions.refresh(ai.ClaudeLLM())
+        ok, msg = institutions.refresh(ai.ClaudeLLM())
         print(msg)
-        return 1 if msg.startswith("refresh stopped") else 0
+        try:  # record the outcome for the admin health view (the workflow sets OW_DATABASE_URL)
+            from .db import JobLog, init_db, session
+            init_db()
+            with session() as s:
+                s.add(JobLog(job="bsp_lists", ok=ok, note=msg[:2000]))
+        except Exception as e:
+            print(f"(could not record the outcome in the database: {type(e).__name__})")
+        return 0 if ok else 1
     elif a.cmd == "institutions-match":
         import yaml
         from . import institutions

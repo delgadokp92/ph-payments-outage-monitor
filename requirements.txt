@@ -1,4 +1,5 @@
 anthropic==2.22.0
+pypdf==7.4.0
 beautifulsoup4==4.15.0
 httpx==0.29.0
 lxml==6.2.1

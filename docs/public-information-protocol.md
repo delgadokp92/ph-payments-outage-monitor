@@ -20,11 +20,23 @@ Each alert has exactly one level. The code picks it from the evidence; the AI ne
 | `user_reports` | Users are reporting problems | May mga nag-uulat ng problema | Problem reports on social media are well above normal (see detect.py) |
 | `site_unreachable` | Website not responding | Hindi tumutugon ang website | Our checks couldn't reach the institution's website twice in a row |
 | `maintenance` | Scheduled maintenance | Nakatakdang maintenance | Only planned-maintenance notices |
-| `resolved` | Resolved | Naayos na | The signals have returned to normal |
+| `resolved` | Alert ended | Tapos na ang alerto | The signals stopped (see "When an alert ends"). We never say the problem is fixed unless we quote the institution or a news outlet |
 | `false_alarm` | False alarm | Maling alerto | We checked, and the alert was wrong (see section 6) |
 
 When there are several signals, the strongest one sets the level, in this order: confirmed_official,
 in_news, user_reports, site_unreachable. The explanation may mention the weaker signals.
+
+### When an alert ends
+An alert is open only while it has live evidence. A notice or news story counts for 6 hours. Problem
+reports count while they're still elevated. A website signal counts while the checks fail. A newer
+"restored" notice or story from the institution or the news ends the alert early.
+
+An ended alert:
+- says why it ended;
+- says that this doesn't confirm the problem is fully fixed;
+- goes to an archive, never shown as "resolved" or "fixed".
+
+On the front page, the list next to each name says "no signals", never "normal" or "working".
 
 ## 3. What every alert says
 1. **What** seems affected: the app, online banking, transfers, InstaPay, PESONet, QR Ph, ATMs or cards.

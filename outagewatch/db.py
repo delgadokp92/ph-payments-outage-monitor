@@ -166,6 +166,8 @@ class NewsSource(Base):
     baselined: Mapped[bool] = mapped_column(Boolean, default=False)
     last_state: Mapped[str] = mapped_column(String(32), default="")
     last_checked: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    fail_streak: Mapped[int] = mapped_column(Integer, default=0)  # failed reads in a row (admin health)
+    last_ok: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class NewsItem(Base):
@@ -217,6 +219,16 @@ class AICall(Base):
     note: Mapped[str] = mapped_column(Text, default="")
 
 
+class JobLog(Base):
+    """Outcome of a job that isn't a collector run (e.g. the weekly BSP list refresh), for the admin health view."""
+    __tablename__ = "job_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    job: Mapped[str] = mapped_column(String(64))
+    ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
 _engines: dict[str, object] = {}
 
 
@@ -251,6 +263,8 @@ _ADDED_COLUMNS = [
     ("incident", "public_source", "VARCHAR(32) DEFAULT ''"),
     ("incident", "public_updated_at", "TIMESTAMP"),
     ("incident", "correction", "TEXT DEFAULT ''"),
+    ("news_source", "fail_streak", "INTEGER DEFAULT 0"),
+    ("news_source", "last_ok", "TIMESTAMP"),
 ]
 
 

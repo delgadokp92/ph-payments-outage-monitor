@@ -5,9 +5,11 @@ Source of truth: the PDFs at the URLs in SOURCES (bsp.gov.ph).
 Weekly refresh (`python -m outagewatch institutions-refresh`, .github/workflows/institutions.yml):
 1. Download the six PDFs: one plain request each, honest user agent, no retries. A refusal stops the
    refresh (we never work around it).
-2. Compare each file's SHA-256 with institution_sources.csv. If nothing changed, stop: no AI cost.
-3. Otherwise Claude reads every list with a fixed JSON schema. Formats change from time to time, so
-   there's no hand-written table parser.
+2. Cheap checks first, no AI: a file whose SHA-256 is unchanged is skipped. If the file changed, its
+   "as of" date is read locally (pypdf). If that date isn't newer than the one on record (a re-upload
+   of the same list), only the new hash is recorded.
+3. Claude reads only the lists with a newer (or unreadable) date, with a fixed JSON schema. Formats
+   change from time to time, so there's no hand-written table parser. The other lists keep their rows.
 4. Write institutions.csv and institution_sources.csv (URL, hash, the list's own "as of" date). The
    workflow commits them, and the collector reads the CSV on its next run.
 
@@ -108,50 +110,101 @@ def _try_official(url: str) -> bytes | None:
         return None
 
 
-def download_lists(folder: Path | None = None, log=print) -> tuple[list[str], str]:
-    """Download every list into `folder`. Returns (keys whose file changed vs institution_sources.csv, error)."""
+AS_OF_RE = re.compile(r"as of\s+(\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4})", re.I)
+
+
+def pdf_as_of(data: bytes) -> str:
+    """The list's own "as of" date from its first page, read locally (no AI). '' when not found."""
+    import io
+    import logging
+    try:
+        import pypdf
+        logging.getLogger("pypdf").setLevel(logging.ERROR)
+        text = " ".join((pypdf.PdfReader(io.BytesIO(data)).pages[0].extract_text() or "").split())
+    except Exception:
+        return ""
+    m = AS_OF_RE.search(text)
+    return " ".join(m.group(1).replace(",", "").split()) if m else ""
+
+
+def parse_date(s: str):
+    from datetime import datetime
+    for fmt in ("%d %B %Y", "%B %d %Y", "%d %b %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(" ".join(s.replace(",", "").split()), fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def download_lists(folder: Path | None = None, log=print) -> tuple[dict[str, str], str]:
+    """Download every list into `folder` and sort them without AI. Returns ({key: verdict}, error) where
+    verdict is 'same' (identical file), 'same_date' (new file, same as-of date) or 'new' (needs reading)."""
     import httpx
     folder = Path(folder or LIST_DIR)
     folder.mkdir(parents=True, exist_ok=True)
-    known = {r["key"]: r["sha256"] for r in sources_as_of()}
-    changed = []
+    known = {r["key"]: r for r in sources_as_of()}
+    verdicts: dict[str, str] = {}
     with httpx.Client(timeout=config.TIMEOUT_S, follow_redirects=True,
                       headers={"User-Agent": config.USER_AGENT}) as c:
         for key, label, url in SOURCES:
             try:
                 r = c.get(url)
             except httpx.HTTPError as e:
-                return changed, f"{label}: {type(e).__name__}; stopped (no retries)"
+                return verdicts, f"{label}: {type(e).__name__}; stopped (no retries)"
             if r.status_code != 200 or r.content[:5] != b"%PDF-":
-                return changed, f"{label}: HTTP {r.status_code}, not a PDF; stopped (the site refused, not retried)"
+                return verdicts, f"{label}: HTTP {r.status_code}, not a PDF; stopped (the site refused, not retried)"
             (folder / local_name(url)).write_bytes(r.content)
-            sha = hashlib.sha256(r.content).hexdigest()
-            if known.get(key) != sha:
-                changed.append(key)
-            log(f"  {label}: {'CHANGED' if known.get(key) != sha else 'unchanged'} ({len(r.content)} bytes)")
-    return changed, ""
+            old = known.get(key, {})
+            if old.get("sha256") == hashlib.sha256(r.content).hexdigest():
+                verdicts[key] = "same"
+            else:
+                new_d, old_d = parse_date(pdf_as_of(r.content)), parse_date(old.get("as_of", ""))
+                verdicts[key] = "same_date" if new_d and old_d and new_d <= old_d else "new"
+            log(f"  {label}: {verdicts[key]} (as of {pdf_as_of(r.content) or '?'}; on record {old.get('as_of', '-')})")
+    return verdicts, ""
 
 
-def refresh(llm, folder: Path | None = None, log=print) -> str:
-    """Weekly job: download; if any list changed, re-read all of them with Claude. Returns a summary."""
-    changed, err = download_lists(folder, log)
+def refresh(llm, folder: Path | None = None, log=print) -> tuple[bool, str]:
+    """Weekly job. Returns (ok, summary). Claude is called only for lists with a newer date."""
+    verdicts, err = download_lists(folder, log)
     if err:
-        return "refresh stopped: " + err
-    if not changed:
-        return "no change in the official lists"
-    res = import_lists(llm, folder, try_official=False, log=log)
-    remerge()
-    return (f"lists changed ({', '.join(changed)}): {res['institutions']} institutions re-read"
-            + (f"; could not read: {[m[0] for m in res['missing']]}" if res["missing"] else ""))
+        return False, "stopped: " + err
+    folder = Path(folder or LIST_DIR)
+    rows = {r["key"]: r for r in sources_as_of()}
+    for key, _, url in SOURCES:  # re-uploads of the same list: record the new hash, nothing else
+        if verdicts.get(key) == "same_date" and key in rows:
+            rows[key]["sha256"] = hashlib.sha256((folder / local_name(url)).read_bytes()).hexdigest()
+    if rows:
+        _write_sources(list(rows.values()))
+    new = [k for k, v in verdicts.items() if v == "new"]
+    if not new:
+        return True, "no newer list (" + ", ".join(f"{k}: {v}" for k, v in verdicts.items()) + "); no AI used"
+    res = import_lists(llm, folder, try_official=False, log=log, only=set(new))
+    if res["missing"]:
+        return False, f"newer lists {new}, but could not read: {[m[0] for m in res['missing']]}; table unchanged"
+    return True, f"re-read newer lists {new}: {res['institutions']} institutions"
 
 
-def import_lists(llm, folder: Path | None = None, try_official: bool = True, log=print) -> dict:
-    """Read every list with Claude and rewrite institutions.csv + institution_sources.csv.
+def import_lists(llm, folder: Path | None = None, try_official: bool = True, log=print,
+                 only: set[str] | None = None) -> dict:
+    """Read lists with Claude and rewrite institutions.csv + institution_sources.csv. With `only`, just those
+    lists are read; every other list keeps its current rows and source record.
     Returns {"institutions": n, "sources": [...], "missing": [...]}."""
     folder = Path(folder or LIST_DIR)
     merged: dict[str, dict] = {}
     sources, missing = [], []
+    if only:
+        sources = [r for r in sources_as_of() if r["key"] not in only]
+        if INSTITUTIONS_CSV.is_file():
+            with INSTITUTIONS_CSV.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    rails = [x for x in r["rails"].split(";") if x and x not in only]
+                    if rails:
+                        merged[r["norm_key"]] = {"name": r["name"], "category": r["category"], "rails": rails}
     for key, label, url in SOURCES:
+        if only and key not in only:
+            continue
         data = _try_official(url) if try_official else None
         how = "fetched from the official URL"
         if data is None:
@@ -205,6 +258,12 @@ def _write(merged: dict, sources: list) -> None:
         w.writerow(["name", "norm_key", "category", "rails"])
         for k, r in sorted(merged.items(), key=lambda kv: kv[1]["name"].lower()):
             w.writerow([r["name"], k, r["category"], ";".join(r["rails"])])
+    _write_sources(sources)
+
+
+def _write_sources(sources: list) -> None:
+    order = [k for k, _, _ in SOURCES]
+    sources = sorted(sources, key=lambda r: order.index(r["key"]) if r["key"] in order else 99)
     with SOURCES_CSV.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=["key", "rail", "url", "as_of", "count", "sha256", "list_title"])
         w.writeheader()

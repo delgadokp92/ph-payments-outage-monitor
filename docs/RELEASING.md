@@ -1,0 +1,66 @@
+# Releasing and deploying
+
+There is no separate deploy step: **a push to `main` is a deploy.**
+- **Streamlit Community Cloud** redeploys the dashboard within about a minute.
+- **GitHub Actions** (`collect.yml`, `institutions.yml`) uses the new code on its next run. That is within 15 minutes for the collector and the next Monday for the list refresh.
+
+## Every release
+
+```bash
+# 1. Tests (offline; they never call X or Claude)
+.venv/Scripts/python -m pytest -q
+
+# 2. Optional: look at it locally
+.venv/Scripts/streamlit run streamlit_app.py          # add ?admin=1 for the admin tab
+
+# 3. Bump the version in outagewatch/__init__.py and add a CHANGELOG.md entry
+
+# 4. Check for secrets before anything leaves this PC
+git status                      # .env, .neon, X-app-keys.txt, data/, secrets.toml must NOT appear
+git diff --cached | grep -nE "sk-ant-|github_pat_|npg_|neon.tech"   # must print nothing
+
+# 5. Commit, tag, push
+git add -A
+git commit -m "v2.1.0: <what changed>"
+git tag v2.1.0
+git push origin main --tags
+```
+
+## After pushing
+
+1. **Actions tab → collect → Run workflow.** This starts a run right away instead of waiting. In the "Show settings" step, check that it says `ANTHROPIC_API_KEY secret present: true`.
+2. **Open the app with `?admin=1`.**
+   - Under Health, everything should be 🟢 or explained.
+   - The footer shows the new version.
+   - The first line of the latest run's note says `v2.1.0`.
+3. **If you changed `requirements.txt`,** Streamlit reinstalls the packages. If the app shows an error, open the app's "Manage app" logs.
+
+## Rolling back
+
+```bash
+git revert <commit>   # or: git revert v2.1.0..HEAD
+git push origin main
+```
+
+Database changes only ever add tables or columns (`db._ADDED_COLUMNS`), so older code still runs on a newer database.
+
+## Secrets and settings (set once)
+
+| Where | Name | What |
+|---|---|---|
+| GitHub → Settings → Secrets → Actions | `OW_DATABASE_URL` | Neon connection string |
+| GitHub secret | `ANTHROPIC_API_KEY` | Claude (AI step, list refresh) |
+| GitHub secret | `OW_X_BEARER_TOKEN` | X API |
+| GitHub variable | `OW_X_MODE` | `live` to search X |
+| GitHub variables (optional) | `OW_AI_MODE`, `OW_*_BUDGET_USD` | Turn AI off; change budgets |
+| Streamlit → App → Settings → Secrets | `OW_DATABASE_URL`, `OW_ADMIN_PASSWORD` | Dashboard |
+| cron-job.org | job with the GitHub PAT | Starts `collect` every 15 min |
+
+## One-off operator commands
+
+```bash
+python -m outagewatch false-alarm <id> "<public reason>"   # correct a wrong alert (stays visible)
+python -m outagewatch institutions-refresh                  # refresh the BSP lists now
+python -m outagewatch ai-status                             # AI settings and spend
+python -m outagewatch --version
+```

@@ -1,0 +1,58 @@
+# Changelog
+
+Version numbers: MAJOR.MINOR.PATCH.
+- **MAJOR:** a new design or data model.
+- **MINOR:** new features or signals.
+- **PATCH:** fixes and wording.
+
+Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
+
+## 2.1.0 (2026-12-17)
+
+**Alert lifecycle**
+- An alert ends when its signals stop:
+  - Notices and news count for 6 hours.
+  - Reports count while they are still elevated.
+  - A newer "service is back" notice or news story ends the alert early.
+- Ended alerts go to an archive that says why they ended. It never says "resolved" or "fixed".
+
+**Institutions**
+- Official BSP participant lists for InstaPay, PESONet, QR Ph P2P/P2M, Bills Pay PH and eGovPay (as of 31 Oct 2026). Rails are shown only from these lists.
+- Weekly refresh of the lists:
+  - It compares each file and reads its "as of" date locally first.
+  - Claude reads a list only when that list has a newer date.
+
+**Dashboard**
+- Phone-first redesign:
+  - A summary box at the top.
+  - A compact list that gives the reason in words for each institution.
+  - A one-line data-freshness indicator.
+  - A calm colour theme.
+- Admin tab:
+  - A Health section showing which parts are failing and how many times in a row.
+  - A list of the websites we can't read.
+- A version number is shown in the footer and the admin tab, and in the collector log.
+
+## 2.0.0 (2026-12-17)
+
+**Social media first.** Problem reports on X are the main signal, and website checks are secondary.
+
+**AI step (Claude)**
+- It labels posts and news, telling real problems apart from noise and attributing each one to an institution.
+- It writes the alert text in English and Filipino.
+- It has its own daily and monthly budgets.
+- It never decides whether an alert exists.
+
+**Other changes**
+- Philippine news RSS from 10 outlets.
+- A public information protocol (`docs/public-information-protocol.md`): fixed levels, banned wording, corrections that stay visible.
+- A password-protected admin tab (`?admin=1`) with costs, runs, searches, AI calls and raw items.
+- Post text is blanked after 30 days.
+
+## 1.x (2026-12-15 to 2026-12-16)
+
+The first public version:
+- website uptime checks
+- official advisories
+- X complaint counts with cost guards
+- GitHub Actions + Neon + Streamlit Community Cloud

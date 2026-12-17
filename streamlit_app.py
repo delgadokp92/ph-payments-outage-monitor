@@ -25,7 +25,7 @@ except Exception:  # no secrets.toml locally
 
 from sqlalchemy import text  # noqa: E402
 
-from outagewatch import config, protocol  # noqa: E402
+from outagewatch import __version__, config, protocol  # noqa: E402
 from outagewatch.db import engine, init_db, utcnow  # noqa: E402
 
 REPO_URL = "https://github.com/delgadokp92/ph-payments-outage-monitor"
@@ -69,11 +69,17 @@ T = {  # UI text, English / Filipino
     "fresh_help": ("How current each source is (the page itself refreshes every minute):",
                    "Gaano kabago ang bawat pinagmulan (kusang nagre-refresh ang pahina kada minuto):"),
     "newest": ("newest evidence", "pinakabagong ebidensya"),
-    "closes": ("Alerts close on their own when the signals stop, or when the institution says it's fixed.",
-               "Kusang nagsasara ang alerto kapag nawala ang mga senyales, o kapag sinabi ng institusyon na naayos na."),
-    "recent": ("Recently resolved", "Kamakailang naayos"),
+    "closes": ("An alert ends when its signals stop or the institution says service is back; ended alerts move "
+               "to the archive below.",
+               "Natatapos ang alerto kapag nawala ang mga senyales o sinabi ng institusyon na bumalik na ang "
+               "serbisyo; makikita ang mga ito sa archive sa ibaba."),
+    "recent": ("Ended alerts (archive, last {h} h)", "Mga natapos na alerto (archive, nakaraang {h} oras)"),
+    "recent_note": ("These alerts ended because their signals stopped. That doesn't confirm the problem is fully "
+                    "fixed: check with the institution if you still have trouble.",
+                    "Natapos ang mga alertong ito dahil nawala ang mga senyales. Hindi nito kinukumpirma na "
+                    "ganap nang naayos ang problema: kontakin ang institusyon kung may problema ka pa rin."),
     "closed": ("Closed", "Nagsara"),
-    "list_help": ("🟢 no signs of problems · 🟠 problem reports, news or a notice · 🔴 confirmed by the institution · "
+    "list_help": ("🟢 no problem signals right now (not a guarantee that everything works) · 🟠 problem reports, news or a notice · 🔴 confirmed by the institution · "
                   "🟡 website not responding to our checks. The words next to each name say why.",
                   "🟢 walang senyales ng problema · 🟠 may ulat, balita o abiso · 🔴 kinumpirma ng institusyon · "
                   "🟡 hindi tumutugon ang website. Nakasulat sa tabi ng bawat pangalan kung bakit."),
@@ -231,7 +237,7 @@ def freshness(now, runs, lang):
 
 
 LEVEL_BADGE = {"confirmed_official": "red", "in_news": "orange", "user_reports": "orange", "site_unreachable": "yellow",
-               "maintenance": "blue", "resolved": "green", "false_alarm": "gray"}
+               "maintenance": "blue", "resolved": "gray", "false_alarm": "gray"}
 
 
 def last_signal(r):
@@ -301,7 +307,8 @@ def overview(lang, admin=False):
                   WHERE i.status = 'resolved' AND i.closed_at >= :since ORDER BY i.closed_at DESC""",
                since=now - timedelta(hours=config.RECENT_RESOLVED_H))
     if not recent.empty:
-        with st.expander(f"🟢 {t('recent', lang)} ({len(recent)})"):
+        with st.expander(f"🗂️ {t('recent', lang).format(h=config.RECENT_RESOLVED_H)} · {len(recent)}"):
+            st.caption(t("recent_note", lang))
             for r in recent.itertuples():
                 alert_card(r, lang, admin, closed=True)
 
@@ -315,7 +322,7 @@ def why(e, open_by, per_1h, per_day, lang) -> tuple[str, str, bool]:
     n_day, n_1h = per_day.get(e.id, 0), per_1h.get(e.id, 0)
     if e.id not in open_by:
         extra = f" · {t('n_reports_day', lang).format(n=n_day)}" if n_day else ""
-        return "🟢", ("Normal" if lang == "en" else "Normal") + extra, False
+        return "🟢", ("No signals" if lang == "en" else "Walang senyales") + extra, False
     r = open_by[e.id]
     ev = json.loads(r.evidence or "{}")
     icon, _ = level_label(r.level, lang)
@@ -463,7 +470,7 @@ def history(lang):
         if r.status == "false_alarm":
             icon, label = level_label("false_alarm", lang)
         rows.append({"": icon, "Institution": r.name, "Status": label, "Opened (PHT)": pht(r.opened_at),
-                     "Closed (PHT)": pht(r.closed_at),
+                     "Ended (PHT)": pht(r.closed_at),
                      "Summary": r.correction or ((r.public_headline_fil if lang == "fil" else r.public_headline_en) or "")})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption("False alarms stay listed with the reason, per our information protocol." if lang == "en" else
@@ -539,9 +546,102 @@ def admin_ok() -> bool:
     return False
 
 
+def _streak(states: list, bad) -> int:
+    n = 0
+    for x in states:  # newest first
+        if not bad(x):
+            break
+        n += 1
+    return n
+
+
+def health(now) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Every moving part, with failures in a row (newest first). Returns (health, websites we can't read)."""
+    rows = []
+
+    def add(part, name, streak, last_ok, note, warn_at=1, alarm_at=3):
+        dot = "🔴" if streak >= alarm_at else ("🟠" if streak >= warn_at else "🟢")
+        rows.append({"": dot, "part": part, "name": name, "fails in a row": int(streak),
+                     "last OK (PHT)": pht(last_ok) if last_ok is not None else "never", "note": note})
+
+    runs = q("SELECT finished_at FROM run WHERE finished_at >= :s ORDER BY finished_at DESC", s=now - timedelta(hours=24))
+    last = runs.finished_at.iloc[0] if not runs.empty else None
+    missed = 0 if last is None else max(0, int((now - pd.Timestamp(last).to_pydatetime()).total_seconds() // 60
+                                                // EVERY_MIN) - 1)
+    add("collector", "15-min runs", missed, last, f"{len(runs)} runs in 24 h (expected about {24 * 60 // EVERY_MIN})")
+
+    for f in q("SELECT name, last_state, fail_streak, last_ok FROM news_source WHERE active").itertuples():
+        add("news feed", f.name, f.fail_streak or 0, f.last_ok, f.last_state)
+
+    xc = q("SELECT ts, http_status, note FROM x_call WHERE http_status IS NOT NULL ORDER BY id DESC LIMIT 50")
+    if not xc.empty:
+        ok = xc[xc.http_status == 200]
+        add("X API", "search", _streak(list(xc.http_status), lambda v: v != 200),
+            ok.ts.iloc[0] if not ok.empty else None, "" if xc.http_status.iloc[0] == 200 else str(xc.note.iloc[0])[:120])
+    for qq in q("SELECT key, suspended_reason FROM x_query WHERE suspended").itertuples():
+        add("X API", f"query {qq.key}", 99, None, f"suspended: {qq.suspended_reason}", alarm_at=1)
+
+    ac = q("SELECT ts, ok, note FROM ai_call WHERE purpose IN ('label', 'explain') ORDER BY id DESC LIMIT 50")
+    if not ac.empty:
+        good = ac[ac.ok.astype(bool)]
+        add("AI", "Claude", _streak(list(ac.ok.astype(bool)), lambda v: not v),
+            good.ts.iloc[0] if not good.empty else None, "" if bool(ac.ok.iloc[0]) else str(ac.note.iloc[0])[:120])
+
+    jobs = q("SELECT ts, ok, note FROM job_log WHERE job = 'bsp_lists' ORDER BY id DESC LIMIT 20")
+    if jobs.empty:
+        add("BSP lists", "weekly refresh", 0, None, "no refresh logged yet (runs Mondays 06:17 PHT)", warn_at=99)
+    else:
+        good = jobs[jobs.ok.astype(bool)]
+        stale = (now - pd.Timestamp(jobs.ts.iloc[0]).to_pydatetime()).days > 8
+        add("BSP lists", "weekly refresh", _streak(list(jobs.ok.astype(bool)), lambda v: not v) + (1 if stale else 0),
+            good.ts.iloc[0] if not good.empty else None,
+            ("NOT RUN for over 8 days. " if stale else "") + str(jobs.note.iloc[0])[:160])
+
+    ch = q("""SELECT e.name AS institution, t.label, t.kind, t.url, c.ts, c.state, c.http_status, c.detail
+              FROM check_result c JOIN target t ON t.id = c.target_id JOIN entity e ON e.id = t.entity_id
+              WHERE t.active AND c.ts >= :s ORDER BY c.id DESC""", s=now - timedelta(days=3))
+    unreadable = []
+    for (inst, label, kind, url), g in ch.groupby(["institution", "label", "kind", "url"], sort=False):
+        states = list(g.state)
+        good = g[g.state.isin(["up", "slow"])]
+        n = _streak(states, lambda v: v not in ("up", "slow"))
+        add(f"website ({kind})", f"{inst} · {label}", n, good.ts.iloc[0] if not good.empty else None,
+            f"{states[0]}" + (f": {str(g.detail.iloc[0])[:80]}" if g.detail.iloc[0] else
+                              (f" HTTP {int(g.http_status.iloc[0])}" if pd.notna(g.http_status.iloc[0]) else "")),
+            warn_at=2, alarm_at=4)
+        if n >= 2 and states[0] in ("blocked", "error", "skipped"):
+            unreadable.append({"institution": inst, "page": label, "kind": kind, "state": states[0],
+                               "HTTP": g.http_status.iloc[0], "why": str(g.detail.iloc[0] or "")[:120],
+                               "since (PHT)": pht(g.ts.iloc[n - 1]), "last OK": pht(good.ts.iloc[0]) if not good.empty
+                               else "never (3 days)", "url": url})
+    h = pd.DataFrame(rows).sort_values(["fails in a row", "part"], ascending=[False, True])
+    return h, pd.DataFrame(unreadable)
+
+
 def admin():
     if not admin_ok():
         return
+    st.caption(f"Dashboard version {__version__} (collector version: see the 'note' column in Runs).")
+    st.markdown("#### Health")
+    h, unreadable = health(utcnow())
+    bad = h[h["fails in a row"] > 0]
+    if bad.empty:
+        st.success("Everything worked on its latest try.")
+    else:
+        st.warning(f"{len(bad)} part(s) failed on their latest try; {int((h[''] == '🔴').sum())} of them repeatedly.")
+    st.dataframe(h, hide_index=True, width="stretch")
+    st.caption("🔴 failing repeatedly · 🟠 failed recently · 🟢 OK on the latest try. Websites: 'down' can be a real "
+               "outage at the institution; 'blocked', 'error' and 'skipped' mean we couldn't read the page.")
+    st.markdown("#### Websites we can't read")
+    if unreadable.empty:
+        st.caption("None: every page answered at least once in its last two checks.")
+    else:
+        st.dataframe(unreadable, hide_index=True, width="stretch",
+                     column_config={"url": st.column_config.LinkColumn("url")})
+        st.caption("Blocked = the site refused (403/429/bot page); error = 4xx or a TLS problem on their side; "
+                   "skipped = robots.txt or a Philippines-only page in a cloud run. We never get around a refusal; "
+                   "change or remove the page in targets.yaml instead.")
+
     from outagewatch import ai as ai_mod, institutions
     from outagewatch.xsearch import budget_windows, load_queries
     now = utcnow()
@@ -656,3 +756,4 @@ with tabs[3]:
 if show_admin:
     with tabs[4]:
         admin()
+st.caption(f"v{__version__} · [{'Changes' if lang == 'en' else 'Mga pagbabago'}]({REPO_URL}/blob/main/CHANGELOG.md)")

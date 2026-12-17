@@ -173,7 +173,8 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
             detect.update_incidents(s, run)
             text_note = _guarded("public text", lambda: ai.refresh_public_text(s, llm))
             purged = _purge_old_text(s)
-            run.note = "; ".join(n for n in (run.note, news_note, x_note, ai_note, text_note, purged) if n)
+            from . import __version__
+            run.note = "; ".join(n for n in (f"v{__version__}", run.note, news_note, x_note, ai_note, text_note, purged) if n)
             run.finished_at = utcnow()
             return run
     finally:
@@ -198,7 +199,9 @@ def _poll_news(s: Session, feeds: list, resps: list) -> str:
     for src, resp in zip(feeds, resps):
         state, _ = uptime.classify(resp, "")
         src.last_state, src.last_checked = state, utcnow()
+        src.fail_streak = 0 if state in ("up", "slow") else (src.fail_streak or 0) + 1
         if state in ("up", "slow"):
+            src.last_ok = src.last_checked
             ok += 1
             new += news.store(s, src, resp, rx)
     return f"news: {ok}/{len(feeds)} feeds, {new} new headlines"

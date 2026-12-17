@@ -14,7 +14,8 @@ LEVELS = {
     "user_reports": ("🟠", "Users are reporting problems", "May mga nag-uulat ng problema", 2),
     "site_unreachable": ("🟡", "Website not responding", "Hindi tumutugon ang website", 1),
     "maintenance": ("🗓️", "Scheduled maintenance", "Nakatakdang maintenance", 0),
-    "resolved": ("🟢", "Resolved", "Naayos na", -1),
+    # Internal name "resolved", but we never say it's fixed: an alert ends when its signals stop.
+    "resolved": ("⏹️", "Alert ended", "Tapos na ang alerto", -1),
     "false_alarm": ("⚪", "False alarm", "Maling alerto", -2),
 }
 
@@ -116,17 +117,19 @@ def template(level: str, name: str, ev: dict, since_pht: str) -> dict:
     elif level == "false_alarm":
         en = (f"{name}: false alarm", ev.get("correction") or "We checked, and this alert was wrong.")
         fil = (f"{name}: maling alerto", ev.get("correction") or "Sinuri namin at mali ang alertong ito.")
-    else:  # resolved
+    else:  # resolved = alert ended. Say why it ended; never claim the problem is fixed unless quoting them.
         why = ev.get("resolved_reason", "")
         en_why, fil_why = {
-            "restored_notice": (f"{name} or the news reports that service is restored.",
-                                f"Ayon sa {name} o sa balita, naayos na ang serbisyo."),
-            "website_back": (f"{name}'s website is responding to our checks again.",
-                             f"Tumutugon na ulit ang website ng {name} sa aming pagsusuri."),
-            "reports_normal": (f"Problem reports about {name} are back to normal levels.",
-                               f"Balik na sa normal ang dami ng ulat ng problema tungkol sa {name}."),
-        }.get(why, (f"No new reports, notices or news about problems at {name} for a while.",
-                    f"Wala nang bagong ulat, abiso o balita tungkol sa problema sa {name}."))
-        en = (f"{name}: back to normal", en_why + " If you still have a problem, contact them directly.")
-        fil = (f"{name}: balik na sa normal", fil_why + " Kung may problema ka pa rin, direktang kontakin sila.")
+            "restored_notice": (f"The alert ended because {name} or a news outlet said service is back.",
+                                f"Natapos ang alerto dahil sinabi ng {name} o ng isang balita na bumalik na ang serbisyo."),
+            "website_back": (f"The alert ended because {name}'s website is answering our checks again.",
+                             f"Natapos ang alerto dahil sumasagot na ulit ang website ng {name} sa aming pagsusuri."),
+            "reports_normal": (f"The alert ended because problem reports about {name} went back down.",
+                               f"Natapos ang alerto dahil bumaba na ang dami ng ulat ng problema tungkol sa {name}."),
+        }.get(why, (f"The alert ended because we stopped seeing new reports, notices or news about {name}.",
+                    f"Natapos ang alerto dahil wala na kaming nakitang bagong ulat, abiso o balita tungkol sa {name}."))
+        en = (f"{name}: alert ended", en_why + " This does not confirm the problem is fully fixed. "
+              "If you still have a problem, contact them directly.")
+        fil = (f"{name}: tapos na ang alerto", fil_why + " Hindi nito kinukumpirma na ganap nang naayos ang "
+               "problema. Kung may problema ka pa rin, direktang kontakin sila.")
     return {"headline_en": en[0], "body_en": en[1], "headline_fil": fil[0], "body_fil": fil[1]}

@@ -1,7 +1,8 @@
 name: institutions
 
 # Weekly refresh of the official BSP participant lists (InstaPay, PESONet, QR Ph, Bills Pay PH, eGovPay).
-# Downloads six PDFs once (honest user agent, no retries). Only if one changed does Claude re-read them;
+# Downloads six PDFs once (honest user agent, no retries). Unchanged files and re-uploads with the same
+# "as of" date are skipped without AI; Claude reads only lists with a newer date;
 # the updated institutions.csv / institution_sources.csv are then committed, and the collector picks them
 # up on its next run. Needs the ANTHROPIC_API_KEY secret. Also runnable by hand (Actions -> Run workflow).
 on:
@@ -30,6 +31,7 @@ jobs:
       - name: Download lists, re-read if changed
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}  # only to log the outcome for the admin tab
           OW_CONTACT_URL: ${{ github.server_url }}/${{ github.repository }}
         run: python -m outagewatch institutions-refresh
       - name: Commit changes

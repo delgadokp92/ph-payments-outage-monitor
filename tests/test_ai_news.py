@@ -355,3 +355,50 @@ def test_alert_lifecycle_news_expires_and_restored_notice_closes(tmp_path):
         run = Run(started_at=utcnow(), finished_at=utcnow()); s.add(run); s.flush()
         detect.update_incidents(s, run)
         assert s.scalars(select(Incident)).first() is None
+
+
+def test_list_refresh_reads_only_newer_lists(tmp_path, monkeypatch):
+    """Unchanged files and same-date re-uploads never reach Claude; a newer list is re-read alone and the
+    other list keeps its rows."""
+    from outagewatch import institutions
+    monkeypatch.setattr(institutions, "INSTITUTIONS_CSV", tmp_path / "institutions.csv")
+    monkeypatch.setattr(institutions, "SOURCES_CSV", tmp_path / "institution_sources.csv")
+    monkeypatch.setattr(institutions, "SOURCES", institutions.SOURCES[:2])
+    folder = tmp_path / "lists"
+    folder.mkdir()
+    (folder / "InstaPay Participants.pdf").write_bytes(b"%PDF-1.7 instapay v2")
+    institutions.INSTITUTIONS_CSV.write_text(
+        "name,norm_key,category,rails\nOld Bank,old,Banks,instapay;pesonet\nGone Bank,gone,Banks,instapay\n",
+        encoding="utf-8")
+    institutions.SOURCES_CSV.write_text(
+        "key,rail,url,as_of,count,sha256,list_title\n"
+        "instapay,InstaPay,u1,31 October 2026,2,aaa,t\npesonet,PESONet,u2,31 October 2026,1,bbb,t\n", encoding="utf-8")
+
+    class Never:
+        def json(self, **kw):
+            raise AssertionError("Claude must not be called")
+
+    monkeypatch.setattr(institutions, "download_lists", lambda f, log: ({"instapay": "same_date", "pesonet": "same"}, ""))
+    ok, msg = institutions.refresh(Never(), folder, log=lambda *_: None)
+    assert ok and "no AI" in msg
+    assert institutions.sources_as_of()[0]["sha256"] != "aaa"  # new hash recorded
+
+    calls = []
+
+    class One:
+        def json(self, **kw):
+            calls.append(1)
+            return ({"as_of": "30 November 2026", "list_title": "t", "notes": "",
+                     "participants": [{"name": "New Bank", "category": "Banks"}]},
+                    {"model": "claude-sonnet-5-5", "input": 10, "output": 10}, "")
+
+    monkeypatch.setattr(institutions, "download_lists", lambda f, log: ({"instapay": "new", "pesonet": "same"}, ""))
+    ok, msg = institutions.refresh(One(), folder, log=lambda *_: None)
+    table = institutions.load()
+    assert ok and len(calls) == 1
+    k = institutions.norm_key
+    assert table[k("Old Bank")]["rails"] == ["pesonet"] and k("Gone Bank") not in table
+    assert table[k("New Bank")]["rails"] == ["instapay"]
+    assert {r["key"]: r["as_of"] for r in institutions.sources_as_of()} == {"instapay": "30 November 2026",
+                                                                           "pesonet": "31 October 2026"}
+    assert institutions.parse_date("31 October 2026") < institutions.parse_date("November 30, 2026")
