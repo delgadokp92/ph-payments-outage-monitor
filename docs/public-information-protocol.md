@@ -18,7 +18,7 @@ Each alert has exactly one level. The code picks it from the evidence; the AI ne
 | `confirmed_official` | Confirmed by the institution | Kinumpirma ng institusyon | The institution's own website or official X account posted an unplanned problem notice |
 | `in_news` | Reported in the news | Iniulat sa balita | A news outlet in `news.yaml` reports the problem |
 | `user_reports` | Users are reporting problems | May mga nag-uulat ng problema | Problem reports on social media are well above normal (see detect.py) |
-| `site_unreachable` | Website not responding | Hindi tumutugon ang website | Our checks couldn't reach the institution's website twice in a row |
+| `site_unreachable` | Website not responding | Hindi tumutugon ang website | Not used on its own since 2026-12-17: website checks are supporting evidence only and never open an alert by themselves |
 | `maintenance` | Scheduled maintenance | Nakatakdang maintenance | Only planned-maintenance notices |
 | `resolved` | Alert ended | Tapos na ang alerto | The signals stopped (see "When an alert ends"). We never say the problem is fixed unless we quote the institution or a news outlet |
 | `false_alarm` | False alarm | Maling alerto | We checked, and the alert was wrong (see section 6) |
@@ -28,7 +28,7 @@ in_news, user_reports, site_unreachable. The explanation may mention the weaker 
 
 ### When an alert ends
 An alert is open only while it has live evidence. A notice or news story counts for 6 hours. Problem
-reports count while they're still elevated. A website signal counts while the checks fail. A newer
+reports count while they're still elevated. A failing website no longer keeps an alert open on its own. A newer
 "restored" notice or story from the institution or the news ends the alert early.
 
 An ended alert:

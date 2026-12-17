@@ -84,19 +84,14 @@ def incidents(db):
         return {i.entity.key: i.status for i in s.scalars(select(Incident))}
 
 
-def test_down_twice_is_suspected_then_resolves(env):
+def test_website_down_alone_never_alerts(env):
+    """Website checks are supporting evidence only: a site down on its own opens nothing."""
     world, run, db = env
     run()
     world.down = {"beta.test"}
-    run()
-    assert incidents(db) == {}  # one failure is not enough
-    run()
-    assert incidents(db) == {"beta": "suspected"}
-    world.down = set()
-    run()
-    assert incidents(db) == {"beta": "suspected"}  # needs 2 good checks
-    run()
-    assert incidents(db) == {"beta": "resolved"}
+    for _ in range(4):
+        run()
+    assert incidents(db) == {}
 
 
 def test_blocked_is_never_an_incident(env):
@@ -116,8 +111,8 @@ def test_advisory_baseline_is_history(env):
     world.down = {"alpha.test"}  # site down, but the advisory page is on the same host...
     run()
     run()
-    # ...so the advisory page also fails: only "suspected" possible from checks
-    assert incidents(db)["alpha"] == "suspected"
+    # ...so the advisory page also fails, and a website down on its own opens nothing
+    assert "alpha" not in incidents(db)
 
 
 def test_advisory_alone_is_reported_and_unplanned_only(env):

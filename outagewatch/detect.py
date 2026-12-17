@@ -6,11 +6,14 @@ closes an alert.
   "service_problem", and it counts for the institution the AI named (rail-wide posts count for the
   `rails` entity). Posts the AI hasn't labelled yet count for their search's institution, as before.
 - spike: >= X_SPIKE_MIN reports in the last hour and >= X_SPIKE_RATIO x the usual hourly rate (7 days).
-- suspected: an uptime target "down" DOWN_CONSECUTIVE times in a row, or a spike on its own.
+- suspected: a spike on its own.
+- Website checks are supporting evidence only (owner's decision, 2026-12-17): a site "down" DOWN_CONSECUTIVE
+  times in a row never opens an alert by itself. It runs from overseas servers that many PH sites refuse, and a
+  homepage says little about apps and transfers. With another signal it makes the alert "confirmed".
 - reported: an unplanned outage advisory (website or official X account), or a news story the AI labelled
   as a service problem, while our checks see nothing wrong. Expires after ADVISORY_WINDOW_H.
 - confirmed: two independent signals: down + (advisory or news or spike), or (advisory or news) + spike.
-- resolved: no uptime target "down" in its last UP_CONSECUTIVE checks and no other signal left.
+- resolved: no live signal left (a failing website alone doesn't keep an alert open).
 
 Lifecycle (so the public never sees stale alerts as current):
 - An alert stays open only while a signal is live. Notices and news count for ADVISORY_WINDOW_H (6 h)
@@ -173,14 +176,12 @@ def update_incidents(s: Session, run: Run) -> None:
 
     for ent in s.scalars(select(Entity).where(Entity.active.is_(True))):
         targets = [t for t in ent.targets if t.active and t.kind == "uptime"]
-        down_notes, any_recent_down = [], False
+        down_notes = []
         for t in targets:
             checks = recent_checks(s, t.id, n)
             head = checks[: config.DOWN_CONSECUTIVE]
             if len(head) == config.DOWN_CONSECUTIVE and all(c.state in FAILING for c in head):
                 down_notes.append(f"{t.label}: {head[0].detail or head[0].state}")
-            if any(c.state in FAILING for c in checks[: config.UP_CONSECUTIVE]):
-                any_recent_down = True
 
         advs = list(s.scalars(
             select(Advisory).where(
@@ -216,8 +217,8 @@ def update_incidents(s: Session, run: Run) -> None:
         day = [r for r in mine if r[0] >= now - timedelta(hours=24)]
         spike_note = f"{spike} problem reports on X in the last hour (well above usual)"
         news_note = f'News: "{news[0]["title"]}" ({news[0]["source"]})' if news else ""
-        if down_notes:
-            status = "confirmed" if (advs or news or spike) else "suspected"
+        if down_notes and (advs or news or spike):
+            status = "confirmed"
             summary = "Not reachable from the monitor - " + "; ".join(down_notes)
             if advs:
                 summary += f' | Advisory: "{advs[0].title}"'
@@ -225,11 +226,11 @@ def update_incidents(s: Session, run: Run) -> None:
                 summary += " | " + news_note
             if spike:
                 summary += " | " + spike_note
-        elif (unplanned or news) and not any_recent_down:
+        elif unplanned or news:
             status = "confirmed" if spike else "reported"
             parts = ([f'Advisory: "{unplanned[0].title}"'] if unplanned else []) + ([news_note] if news else [])
             summary = " | ".join(parts + ([spike_note] if spike else []))
-        elif spike and not any_recent_down:
+        elif spike:
             status, summary = "suspected", spike_note
         else:
             status = None
@@ -274,7 +275,7 @@ def update_incidents(s: Session, run: Run) -> None:
             inc.summary, inc.updated_at, inc.level = summary, now, level
             inc.evidence = json.dumps(ev, default=str)
             inc.evidence_hash = hashlib.sha256(key.encode()).hexdigest()
-        elif inc is not None and not any_recent_down:
+        elif inc is not None:  # a failing website alone no longer keeps an alert open
             ev = json.loads(inc.evidence or "{}")
             if restored_at:
                 ev["resolved_reason"] = "restored_notice"

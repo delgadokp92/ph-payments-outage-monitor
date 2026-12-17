@@ -101,11 +101,11 @@ T = {  # UI text, English / Filipino
                     "ganap nang naayos ang problema: kontakin ang institusyon kung may problema ka pa rin."),
     "closed": ("Closed", "Nagsara"),
     "list_help": ("Grey dot: no signs of problems in what we watch (not a guarantee that everything works) · 🟠 problem "
-                  "reports or news · 🔴 confirmed by the institution · 🟡 website not responding to our checks. "
+                  "reports or news · 🔴 confirmed by the institution. "
                   "'Limited coverage' = we watch fewer sources for this one, so a problem may show up late. "
                   "Hover over or tap a name to see which sources we watch.",
                   "Kulay-abo: walang senyales ng problema sa binabantayan namin (hindi garantiya na gumagana ang lahat) · "
-                  "🟠 may ulat o balita · 🔴 kinumpirma ng institusyon · 🟡 hindi tumutugon ang website. "
+                  "🟠 may ulat o balita · 🔴 kinumpirma ng institusyon. "
                   "'Limitado ang saklaw' = mas kaunti ang binabantayan namin dito, kaya maaaring mahuli ang balita "
                   "ng problema."),
     "n_reports_1h": ("{n} reports in the last hour", "{n} ulat sa nakaraang oras"),
@@ -279,7 +279,7 @@ def source_ages(now, runs, lang) -> list[tuple[str, object, str]]:
     return [("X (Twitter)", xlast, f"every {config.X_EVERY_MIN} min"),
             ("News", n.ts, f"{int(n.ok or 0)}/{int(n.n or 0)} feeds read"),
             ("AI labels", alast, "Claude"),
-            ("Websites", last.finished_at if last is not None else None, f"checked from {where}")]
+            ("Monitor run", last.finished_at if last is not None else None, f"from {where}")]
 
 
 def freshness(now, runs, lang):
@@ -405,7 +405,7 @@ def why(e, open_by, per_1h, per_day, lang, cov=None) -> tuple[str, str, bool]:
     if e.id not in open_by:
         c = (cov or {}).get(e.id, {})
         # Operators (PCHC, BancNet) are judged through the rails the public knows, so no "limited" label there.
-        thin = cov is not None and e.kind != "operator" and not (c.get("x") and (c.get("web") or c.get("notices")))
+        thin = cov is not None and e.kind != "operator" and not (c.get("x") and c.get("notices"))
         extra = f" · {tn('n_reports_day', n_day, lang)}" if n_day else ""
         extra += f" · {t('limited', lang)}" if thin else ""
         return "⚪", ("No signals" if lang == "en" else "Walang senyales") + extra, False
@@ -447,8 +447,8 @@ def coverage_note(c: dict, lang: str) -> str:
     words = {"x": ("problem reports on X", "ulat sa X"), "notices": ("official notices", "opisyal na abiso"),
              "web": ("website check", "pagsusuri ng website"), "news": ("news", "balita")}
     i = 1 if lang == "fil" else 0
-    have = [words[k][i] for k in ("x", "notices", "web", "news") if c.get(k)]
-    miss = [words[k][i] for k in ("x", "notices", "web") if not c.get(k)]
+    have = [words[k][i] for k in ("x", "notices", "news") if c.get(k)]
+    miss = [words[k][i] for k in ("x", "notices") if not c.get(k)]
     return (("Watched: " if lang == "en" else "Binabantayan: ") + ", ".join(have)
             + ((". Missing: " if lang == "en" else ". Wala: ") + ", ".join(miss) if miss else ""))
 
@@ -642,10 +642,8 @@ def news_section(lang, now):
 
 def website_checks(lang):
     now = utcnow()
-    st.caption("Secondary signal: whether each institution's public website answers our checks. A site that "
-               "blocks monitors shows as 'blocked', which is not an outage." if lang == "en" else
-               "Pangalawang senyales: kung sumasagot ang website ng bawat institusyon sa aming pagsusuri. Ang "
-               "'blocked' ay hindi aberya: hinaharang lang ng site ang mga monitor.")
+    st.caption("Operator view. A failing website never opens an alert by itself; with another signal it makes "
+               "the alert 'confirmed'. 'Refuses monitors' is normal and not an outage.")
     latest = q("""SELECT e.name AS institution, t.label, c.state, c.latency_ms, c.ts FROM check_result c
                   JOIN target t ON t.id = c.target_id JOIN entity e ON e.id = t.entity_id
                   WHERE t.kind = 'uptime' AND t.active AND c.id = (SELECT MAX(c2.id) FROM check_result c2
@@ -720,10 +718,8 @@ def about(lang):
     runs = q("SELECT * FROM run WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1")
     st.markdown("**" + t("freshness", lang) + "**")
     st.markdown("\n".join(f"- **{name}**: {ago(ts, lang)} ({note})" for name, ts, note in source_ages(now, runs, lang)))
-    st.caption(f"The monitor runs about every {EVERY_MIN} minutes and the page refreshes every minute. Website "
-               "checks run from cloud servers in the US, so a site that limits overseas traffic can look different "
-               "from inside the Philippines. Alert texts are written by AI from the evidence and checked against our "
-               "rules before they're shown.")
+    st.caption(f"The monitor runs about every {EVERY_MIN} minutes and the page refreshes every minute. Alert texts "
+               "are written by AI from the evidence and checked against our rules before they're shown.")
     ents = q("SELECT id, key, name FROM entity WHERE active ORDER BY name")
     if not ents.empty:
         cov = coverage(ents)
@@ -731,11 +727,9 @@ def about(lang):
         st.markdown("**What we can see for each institution**" if lang == "en" else
                     "**Ano ang nakikita namin sa bawat institusyon**")
         st.dataframe(pd.DataFrame([{"Institution": e.name, "X": yes(cov[e.id]["x"]),
-                                    "Notices": yes(cov[e.id]["notices"]), "Web": yes(cov[e.id]["web"]),
-                                    "News": "✅"} for e in ents.itertuples()]), hide_index=True, width="stretch")
-        st.caption("X = problem reports on X · Notices = the institution's own advisories or X account · Web = its "
-                   "website answers our checks (from the US). Each X search costs money, so they're added one at a "
-                   "time.")
+                                    "Notices": yes(cov[e.id]["notices"]), "News": "✅"} for e in ents.itertuples()]), hide_index=True, width="stretch")
+        st.caption("X = problem reports on X · Notices = the institution's own advisories or X account. Each X "
+                   "search costs money, so they're added one at a time.")
     issues = REPO_URL + "/issues"
     st.markdown(f"""**Who runs this?** An independent volunteer project, not a company or a government office. The
 code and the rules are public: [{REPO_URL.split('//')[-1]}]({REPO_URL}).
@@ -757,7 +751,8 @@ an unofficial monitor"*, not as a confirmed outage, unless the level says the in
   institution, what kind of problem. We show **counts only**, never the posts or who wrote them.
 - **News:** headlines from Philippine news sites' public RSS feeds.
 - **Official notices:** the advisory pages and official X accounts of the institutions.
-- **Websites:** whether each institution's public website answers. This is a secondary signal.
+- **Websites (supporting only):** whether each institution's public website answers. It never opens an alert by
+  itself: our checks run from overseas servers, and a homepage says little about apps and transfers.
 
 **How alerts work**
 
@@ -771,7 +766,6 @@ level of certainty is always stated.
 | {protocol.LEVELS['confirmed_official'][0]} {protocol.LEVELS['confirmed_official'][1]} | The institution posted a notice |
 | {protocol.LEVELS['in_news'][0]} {protocol.LEVELS['in_news'][1]} | A news outlet reported it |
 | {protocol.LEVELS['user_reports'][0]} {protocol.LEVELS['user_reports'][1]} | Many more problem reports than usual, not confirmed |
-| {protocol.LEVELS['site_unreachable'][0]} {protocol.LEVELS['site_unreachable'][1]} | Our checks couldn't reach the website |
 | {protocol.LEVELS['false_alarm'][0]} {protocol.LEVELS['false_alarm'][1]} | We checked, and the alert was wrong |
 
 **Privacy notice**
@@ -950,6 +944,8 @@ def admin():
     if not admin_ok():
         return
     st.caption(f"Dashboard version {__version__} (collector version: see the 'note' column in Runs).")
+    st.markdown("#### Website checks (supporting evidence only, not public)")
+    website_checks("en")
     st.markdown("#### Health")
     h, unreadable = health(utcnow())
     bad = h[h["fails in a row"] > 0]
@@ -1106,7 +1102,7 @@ if lang == "fil":
 st.caption(t("subtitle", lang) + " **" + t("unofficial", lang) + "**")
 
 show_admin = st.query_params.get("admin") == "1"
-names = [t("tab_now", lang), t("tab_checks", lang), t("tab_history", lang), t("tab_about", lang)] + \
+names = [t("tab_now", lang), t("tab_history", lang), t("tab_about", lang)] + \
     (["Admin"] if show_admin else [])
 tabs = st.tabs(names)
 
@@ -1119,12 +1115,10 @@ def live(lang: str, admin_view: bool):
 with tabs[0]:
     live(lang, bool(st.session_state.get("admin_ok")))
 with tabs[1]:
-    website_checks(lang)
-with tabs[2]:
     history(lang)
-with tabs[3]:
+with tabs[2]:
     about(lang)
 if show_admin:
-    with tabs[4]:
+    with tabs[3]:
         admin()
 st.caption(f"v{__version__} · [{'Changes' if lang == 'en' else 'Mga pagbabago'}]({REPO_URL}/blob/main/CHANGELOG.md)")

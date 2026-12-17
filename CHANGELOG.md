@@ -50,6 +50,12 @@ media and data privacy.
 - After the retention period, post ids are replaced by a one-way code and dropped from old trial reports.
 - The admin tab masks numbers, emails and @handles in post text.
 
+**Website checks are supporting evidence only**
+- A website that doesn't answer never opens an alert by itself. With a notice, news or report spike, it makes the
+  alert "confirmed".
+- The Websites view moved to the admin tab.
+- "Limited coverage" now depends only on X searches and official notices.
+
 **Reliability**
 - A search that keeps filling up is no longer suspended when the AI says most of its posts are real service
   problems: that is an outage, exactly when the search matters.
