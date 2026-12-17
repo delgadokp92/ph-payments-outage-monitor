@@ -50,7 +50,9 @@ queries:
   - key: bdo
     entity: bdo
     enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
-    query: ("bdo app" OR "bdo online" OR "bdo pay" OR "bdo unibank") {FAIL} {NOISE}  # bare BDO = accounting firm
+    # v2 (2026-12-17): owner checked x.com; v1's exact phrases found 0 posts in 24 h. Bare "bdo" is the accounting
+    # firm, so a banking word is still required; Claude's labels then drop anything unrelated.
+    query: bdo (app OR online OR atm OR transfer OR instapay OR unibank) {FAIL} {NOISE} -audit -accounting
     tested: ""
   - key: metrobank
     entity: metrobank
@@ -65,7 +67,9 @@ queries:
   - key: unionbank
     entity: unionbank
     enabled: true  # switched on untested 2026-12-16 during a live slowdown; review volume
-    query: ("unionbank app" OR "unionbank online" OR "unionbank ph") {FAIL} {NOISE} -india  # Union Bank of India
+    # v2 (2026-12-17): owner checked x.com; v1's exact phrases found 0 posts in 24 h. One-word "unionbank" is how
+    # Filipinos write it; Union Bank of India is usually "Union Bank" (two words), and -india stays.
+    query: unionbank {FAIL} {NOISE} -india
     tested: ""
   - key: pnb
     entity: pnb

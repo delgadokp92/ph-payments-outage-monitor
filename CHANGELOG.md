@@ -7,6 +7,13 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.2.4 (2026-12-17)
+
+- The BDO and UnionBank X searches are looser. The old exact phrases found no posts in 24 hours; the owner checked on x.com how people actually write about them.
+  - BDO: "bdo" plus a banking word (app, online, ATM, transfer, InstaPay, Unibank), without the accounting firm.
+  - UnionBank: "unionbank" as one word, without India.
+- Claude's labels still screen out unrelated posts, and a search that keeps hitting the 10-post cap is suspended automatically.
+
 ## 2.2.3 (2026-12-17)
 
 - The Maya X search was 544 characters, over X's 512 limit, so it was suspended automatically. It's now 495.
