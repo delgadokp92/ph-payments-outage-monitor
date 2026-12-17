@@ -25,8 +25,11 @@ Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md)
 - `replay --days 14` re-runs the report rule offline with other thresholds.
 - `docs/trial-log.md`.
 
-**Fix**
+**Fixes**
 - The `x-plan` and `ai-status` commands crashed after the 2.1.0 change.
+- X search skipped every other run. Runs arrive every 13–16 minutes, so a run 14½ minutes after the last
+  one counted as "too soon". It now allows 3 minutes of slack, and there's still at most one search per run.
+- The admin tab shows the budget limits that are actually in force, taken from the trial report.
 
 ## 2.1.3 (2026-12-17)
 

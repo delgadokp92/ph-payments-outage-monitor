@@ -802,13 +802,19 @@ def admin():
           "WHERE ts >= :m", d=day0, m=month0).fillna(0).iloc[0]
     a = q("SELECT SUM(CASE WHEN ts >= :d THEN est_cost ELSE 0 END) AS day, SUM(est_cost) AS month FROM ai_call "
           "WHERE ts >= :m", d=day0, m=month0).fillna(0).iloc[0]
+    lim = {"x": [config.X_DAILY_BUDGET_USD, config.X_MONTHLY_BUDGET_USD],
+           "ai": [config.AI_DAILY_BUDGET_USD, config.AI_MONTHLY_BUDGET_USD]}
+    last_rep = q("SELECT data FROM trial_report ORDER BY day DESC LIMIT 1")
+    if not last_rep.empty:  # the limits GitHub actually runs with (repository variables), not this app's defaults
+        sp = json.loads(last_rep.data.iloc[0])["spend"]
+        lim = {"x": sp["x_limits"], "ai": sp["ai_limits"]}
     c = st.columns(4)
-    c[0].metric("X today", f"${x.day:.2f}", f"limit ${config.X_DAILY_BUDGET_USD:.2f}", delta_color="off")
-    c[1].metric("X month", f"${x.month:.2f}", f"limit ${config.X_MONTHLY_BUDGET_USD:.2f}", delta_color="off")
-    c[2].metric("AI today", f"${a.day:.3f}", f"limit ${config.AI_DAILY_BUDGET_USD:.2f}", delta_color="off")
-    c[3].metric("AI month", f"${a.month:.3f}", f"limit ${config.AI_MONTHLY_BUDGET_USD:.2f}", delta_color="off")
+    c[0].metric("X today", f"${x.day:.2f}", f"limit ${lim['x'][0]:.2f}", delta_color="off")
+    c[1].metric("X month", f"${x.month:.2f}", f"limit ${lim['x'][1]:.2f}", delta_color="off")
+    c[2].metric("AI today", f"${a.day:.3f}", f"limit ${lim['ai'][0]:.2f}", delta_color="off")
+    c[3].metric("AI month", f"${a.month:.3f}", f"limit ${lim['ai'][1]:.2f}", delta_color="off")
     st.caption("Estimates from our own ledgers (x_call, ai_call). Budgets are enforced by the collector; change them "
-               "with the OW_*_BUDGET_USD repository variables. Limits shown are this app's defaults.")
+               "with the OW_*_BUDGET_USD repository variables. Limits shown are those in the latest trial report (the GitHub variables).")
 
     st.markdown("#### Runs")
     runs = q("SELECT id, started_at, finished_at, source, checks, failures, self_suspect, note FROM run "

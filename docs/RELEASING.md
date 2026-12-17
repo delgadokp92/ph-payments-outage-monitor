@@ -54,7 +54,21 @@ Database changes only ever add tables or columns (`db._ADDED_COLUMNS`), so older
 | GitHub variable | `OW_X_MODE` | `live` to search X |
 | GitHub variables (optional) | `OW_AI_MODE`, `OW_*_BUDGET_USD` | Turn AI off; change budgets |
 | Streamlit → App → Settings → Secrets | `OW_DATABASE_URL`, `OW_ADMIN_PASSWORD` | Dashboard |
-| cron-job.org | job with the GitHub PAT | Starts `collect` every 15 min |
+| cron-job.org | job 1, with the GitHub PAT | Starts `collect` every 15 min |
+| cron-job.org | job 2, with the same PAT | Starts `trial-report` daily at 08:00 PHT (see below) |
+
+## cron-job.org jobs
+
+Both jobs send a `POST` to GitHub, which starts the workflow. They differ only in the workflow file name and the schedule.
+
+| Setting | Value |
+|---|---|
+| URL | `https://api.github.com/repos/delgadokp92/ph-payments-outage-monitor/actions/workflows/<file>/dispatches` (`collect.yml` or `trial.yml`) |
+| Method | POST |
+| Headers | `Authorization: Bearer <your github_pat_...>` · `Accept: application/vnd.github+json` · `X-GitHub-Api-Version: 2022-11-28` · `Content-Type: application/json` |
+| Body | `{"ref":"main"}` |
+| Schedule | collect: every 15 minutes · trial: every day at 08:00, time zone Asia/Manila |
+| Success | HTTP 204 (no content) |
 
 ## One-off operator commands
 

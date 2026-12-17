@@ -150,7 +150,10 @@ def run(s: Session, client: httpx.Client | None = None, path: Path | None = None
         return "X off: OW_X_BEARER_TOKEN not set"
     now = utcnow()
     last = s.scalar(select(func.max(XQuery.last_run)))
-    if last and now - last < timedelta(minutes=config.X_EVERY_MIN) - timedelta(seconds=30):
+    # Runs arrive every 13-16 min (cron-job.org + GitHub queueing), so allow 3 min of jitter: still at most one
+    # pass per scheduled run, but a run 14 min after the last one no longer skips X (that halved coverage).
+    gap = max(config.X_EVERY_MIN - 3, config.X_EVERY_MIN / 2)  # 15 -> 12 min; 0 -> no limit (tests)
+    if gap > 0 and last and now - last < timedelta(minutes=gap):
         return "X skipped: ran recently"
 
     queries = [q for q in load_queries(s, path) if q.enabled]

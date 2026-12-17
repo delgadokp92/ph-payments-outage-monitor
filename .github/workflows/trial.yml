@@ -4,7 +4,8 @@ name: trial-report
 # labelled posts) to the database. Read it in the admin tab -> Trial. Never calls X or Claude.
 on:
   schedule:
-    - cron: "0 0 * * *"  # 00:00 UTC = 08:00 PHT
+    - cron: "0 0 * * *"  # 00:00 UTC = 08:00 PHT; backup only: cron-job.org starts it (see docs/RELEASING.md).
+    # Running twice is harmless: there is one report row per day and a re-run updates it.
   workflow_dispatch:
     inputs:
       day:
@@ -30,6 +31,11 @@ jobs:
       - name: Write the trial report
         env:
           OW_DATABASE_URL: ${{ secrets.OW_DATABASE_URL }}
+          # same limits as collect.yml, so the report compares spend with the limits actually in force
+          OW_X_DAILY_BUDGET_USD: ${{ vars.OW_X_DAILY_BUDGET_USD || '1.00' }}
+          OW_X_MONTHLY_BUDGET_USD: ${{ vars.OW_X_MONTHLY_BUDGET_USD || '10.00' }}
+          OW_AI_DAILY_BUDGET_USD: ${{ vars.OW_AI_DAILY_BUDGET_USD || '0.50' }}
+          OW_AI_MONTHLY_BUDGET_USD: ${{ vars.OW_AI_MONTHLY_BUDGET_USD || '10.00' }}
           DAY: ${{ inputs.day }}
         run: python -m outagewatch trial-report ${DAY:+--day "$DAY"}
       - name: Replay thresholds (last 14 days, offline)

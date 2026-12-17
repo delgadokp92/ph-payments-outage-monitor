@@ -2,13 +2,14 @@
 
 **Purpose:** decide whether the monitor is accurate enough to share publicly.
 - **Daily report:** written at 08:00 PHT by `.github/workflows/trial.yml`. Read it in admin → Trial.
-- **Review:** each day's report is checked against news and official advisories for that day.
+- **Review:** everything is stored for now. It will be checked ad hoc on 2026-12-31, comparing each day's report with the news and official advisories for that day and running `replay --days 14`.
 
 ## Settings during the trial
 These stay unchanged unless the owner approves.
 - **Report-based alert:** at least 8 reports in an hour, and 3 times the usual rate. It stays open while there are 4 or more an hour.
 - **Notices and news:** they keep an alert open for 6 hours.
-- **X budget:** $1/day and $10/month. **AI budget:** $0.50/day and $10/month.
+- **X budget:** $3/day and $30/month, set by the owner on 2026-12-17 to fit 15 searches. It was $1/day and $10/month before.
+- **AI budget:** $0.50/day and $10/month.
 
 ## How entries are written
 Each entry has:
@@ -19,7 +20,7 @@ Each entry has:
 - the evidence (links)
 - what to change, if anything
 
-Urgent items are flagged to the owner right away:
+Urgent items are flagged to the owner whenever they are seen:
 - a false alarm naming a bank
 - spend near a limit
 - repeated failures
