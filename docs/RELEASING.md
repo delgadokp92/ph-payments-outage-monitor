@@ -57,6 +57,18 @@ Database changes only ever add tables or columns (`db._ADDED_COLUMNS`), so older
 | cron-job.org | job 1, with the GitHub PAT | Starts `collect` every 15 min |
 | cron-job.org | job 2, with the same PAT | Starts `trial-report` daily at 08:00 PHT (see below) |
 
+## Workflows that run on their own
+
+- **tests:** on every push. It runs the tests, and the pipeline tests again on a throwaway Postgres. A red run
+  means don't deploy.
+- **watchdog:** hourly, on GitHub's own schedule. It fails, and GitHub emails you, when no collector run has
+  finished in 60 minutes.
+- **institutions:** weekly. It refreshes the BSP lists.
+- **Scheduled workflows get switched off:** GitHub disables them after 60 days without repository activity.
+  Push something, or re-enable them in the Actions tab, if that happens.
+- **Your cron-job.org token** (fine-grained PAT) has an expiry date. Renew it before then, or collect stops,
+  and the watchdog will tell you.
+
 ## cron-job.org jobs
 
 Both jobs send a `POST` to GitHub, which starts the workflow. They differ only in the workflow file name and the schedule.
@@ -76,6 +88,7 @@ Both jobs send a `POST` to GitHub, which starts the workflow. They differ only i
 python -m outagewatch false-alarm <id> "<public reason>"   # correct a wrong alert (stays visible)
 python -m outagewatch institutions-refresh                  # refresh the BSP lists now
 python -m outagewatch ai-status                             # AI settings and spend
+python -m outagewatch watchdog                              # has a run finished in the last 60 min?
 python -m outagewatch trial-report [--day YYYY-MM-DD]       # accuracy-trial report (daily workflow does this)
 python -m outagewatch replay --days 14 --thresholds 6,8,10 # what other alert thresholds would have done
 python -m outagewatch --version

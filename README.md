@@ -9,8 +9,9 @@ An unofficial, experimental monitor of service problems in the Philippine retail
   **counts** are shown; individual posts and usernames never are.
 - **Philippine news** RSS feeds.
 - **Official notices** from the institutions' websites and official X accounts.
-- **Website checks:** a secondary signal. They're polite: robots.txt is obeyed, and a site that refuses
-  automated visitors is shown as "blocked", never "down".
+- **Website checks:** supporting evidence only, shown in the admin tab. A website that doesn't answer never opens
+  an alert by itself. The checks are polite: robots.txt is obeyed, and a site that refuses automated visitors
+  is "blocked", never "down".
 
 Fixed rules decide when an alert opens. The AI only labels items and writes the explanation, in English and
 Filipino, following the [public information protocol](docs/public-information-protocol.md). Every alert
