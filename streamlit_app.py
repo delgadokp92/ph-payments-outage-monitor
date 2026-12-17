@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 try:  # Streamlit Cloud secrets -> env, before outagewatch.config is imported
-    for k in ("OW_DATABASE_URL", "OW_ADMIN_PASSWORD", "OW_VIEWER_PASSWORD"):
+    for k in ("OW_DATABASE_URL", "OW_ADMIN_PASSWORD", "OW_VIEWER_PASSWORD", "OW_CONTACT_EMAIL"):
         if k in st.secrets and not os.environ.get(k):
             os.environ[k] = st.secrets[k]
 except Exception:  # no secrets.toml locally
@@ -30,6 +30,8 @@ from outagewatch import __version__, config, protocol  # noqa: E402
 from outagewatch.db import engine, init_db, utcnow  # noqa: E402
 
 REPO_URL = "https://github.com/delgadokp92/ph-payments-outage-monitor"
+APP_URL = "https://ph-payments-outage-monitor.streamlit.app/"
+PROTOCOL_URL = REPO_URL + "/blob/main/docs/public-information-protocol.md"
 PHT = timedelta(hours=8)
 REFRESH_S = 60
 EVERY_MIN = 15  # collector schedule (cron-job.org -> GitHub Actions)
@@ -60,7 +62,7 @@ T = {  # UI text, English / Filipino
                    "Laging kumpirmahin sa opisyal na channels ng iyong bangko o e-wallet."),
     "updated": ("Updated", "Na-update"), "ago": ("ago", "ang nakalipas"),
     "alerts": ("Active alerts", "Mga aktibong alerto"),
-    "summary_ok": ("No problem signals right now", "Walang senyales ng problema ngayon"),
+    "summary_ok": ("No signs of problems right now", "Walang senyales ng problema ngayon"),
     "summary_ok_sub": ("in the sources we monitor for {n} banks, e-wallets and payment systems. Some have limited "
                        "coverage: see the list below.",
                        "sa mga pinagmumulang binabantayan namin para sa {n} bangko, e-wallet at payment system. "
@@ -68,9 +70,11 @@ T = {  # UI text, English / Filipino
     "limited": ("limited coverage", "limitado ang saklaw"),
     "activity": ("Problem reports on X, last 24 hours", "Mga ulat ng problema sa X, nakaraang 24 oras"),
     "activity_help": ("Problem reports per hour, counted from posts our AI judged to be about a real service "
-                      "problem. An alert opens only when reports reach the dashed alert level and are at least "
-                      "{r:g} times the usual rate. Below it, people are talking, but not enough to say there's a "
-                      "wider problem. Only institutions we search on X are shown ({k} of {n}).",
+                      "problem. An alert opens when one hour has at least 8 reports AND at least {r:g} times the "
+                      "usual rate for that institution, so busy institutions need more ('alert at'). Below it, "
+                      "people are talking, but not enough to say there's a wider problem. We read at most 40 "
+                      "posts an hour per institution, so a very busy hour shows as '40+'. Only institutions we "
+                      "search on X are shown ({k} of {n}).",
                       "Ulat ng problema kada oras, mula sa mga post na itinuring ng aming AI na tungkol sa totoong "
                       "problema sa serbisyo. Nagbubukas lang ang alerto kapag umabot sa putol-putol na linya at "
                       "hindi bababa sa {r:g} beses ng karaniwan. Sa ilalim nito, may nag-uusap pero hindi sapat "
@@ -79,9 +83,9 @@ T = {  # UI text, English / Filipino
     "alert_level": ("alert level", "antas ng alerto"),
     "no_activity": ("No problem reports in the last 24 hours from the institutions we search on X.",
                     "Walang ulat ng problema sa nakaraang 24 oras mula sa mga hinahanap namin sa X."),
-    "summary_bad": ("{k} of {n} have problem signals right now", "{k} sa {n} ang may senyales ng problema ngayon"),
-    "summary_bad_sub": ("Details below. Everything else looks normal.",
-                        "Detalye sa ibaba. Mukhang normal ang iba."),
+    "summary_bad": ("{k} of {n} may be having problems now", "{k} sa {n} ang maaaring may problema ngayon"),
+    "summary_bad_sub": ("Details below. We see no signs of problems at the others.",
+                        "Detalye sa ibaba. Wala kaming nakikitang senyales ng problema sa iba."),
     "live": ("Live", "Live"), "delayed": ("Delayed", "Naantala"),
     "fresh_help": ("How current each source is (the page itself refreshes every minute):",
                    "Gaano kabago ang bawat pinagmulan (kusang nagre-refresh ang pahina kada minuto):"),
@@ -96,12 +100,14 @@ T = {  # UI text, English / Filipino
                     "Natapos ang mga alertong ito dahil nawala ang mga senyales. Hindi nito kinukumpirma na "
                     "ganap nang naayos ang problema: kontakin ang institusyon kung may problema ka pa rin."),
     "closed": ("Closed", "Nagsara"),
-    "list_help": ("'Limited coverage' = we don't search X for problem reports about this one yet, or can't read "
-                  "its website, so a problem may show up late. 🟢 no problem signals right now (not a guarantee that "
-                  "everything works) · 🟠 problem reports, news or a notice · 🔴 confirmed by the institution · "
-                  "🟡 website not responding to our checks. The words next to each name say why.",
-                  "🟢 walang senyales ng problema · 🟠 may ulat, balita o abiso · 🔴 kinumpirma ng institusyon · "
-                  "🟡 hindi tumutugon ang website. Nakasulat sa tabi ng bawat pangalan kung bakit."),
+    "list_help": ("Grey dot: no signs of problems in what we watch (not a guarantee that everything works) · 🟠 problem "
+                  "reports or news · 🔴 confirmed by the institution · 🟡 website not responding to our checks. "
+                  "'Limited coverage' = we watch fewer sources for this one, so a problem may show up late. "
+                  "Hover over or tap a name to see which sources we watch.",
+                  "Kulay-abo: walang senyales ng problema sa binabantayan namin (hindi garantiya na gumagana ang lahat) · "
+                  "🟠 may ulat o balita · 🔴 kinumpirma ng institusyon · 🟡 hindi tumutugon ang website. "
+                  "'Limitado ang saklaw' = mas kaunti ang binabantayan namin dito, kaya maaaring mahuli ang balita "
+                  "ng problema."),
     "n_reports_1h": ("{n} reports in the last hour", "{n} ulat sa nakaraang oras"),
     "n_reports_1h_one": ("1 report in the last hour", "1 ulat sa nakaraang oras"),
     "n_reports_day": ("{n} reports today", "{n} ulat ngayong araw"),
@@ -125,6 +131,12 @@ T = {  # UI text, English / Filipino
     "see_x": ("See posts on X", "Tingnan ang mga post sa X"),
     "find": ("Your bank or e-wallet", "Ang bangko o e-wallet mo"),
     "pick": ("Type or choose a name for details", "I-type o pumili ng pangalan para sa detalye"),
+    "pick_ph": ("Type a name: BPI, GCash, Maya, BDO ...", "I-type ang pangalan: BPI, GCash, Maya, BDO ..."),
+    "news_btn": ("Read the news story", "Basahin ang balita"),
+    "link": ("Link to this alert", "Link sa alertong ito"),
+    "shared": ("Shared alert", "Ibinahaging alerto"),
+    "not_found": ("That alert link is no longer valid.", "Hindi na wasto ang link ng alertong iyon."),
+    "alert_at": ("alert at", "alerto sa"), "above": ("above alert level", "lampas sa antas ng alerto"),
     "all": ("Everything we watch", "Lahat ng binabantayan namin"),
     "ok": ("No signs of problems", "Walang senyales ng problema"),
     "reports_today": ("reports in 24h", "ulat sa 24 oras"),
@@ -158,7 +170,10 @@ h1 {font-size: 1.75rem !important; line-height: 1.2 !important; padding-bottom: 
 .ow-name {font-weight: 600; flex: 1 1 45%; min-width: 0;}
 .ow-why {font-size: 0.85rem; color: #5a6475; text-align: right; flex: 0 1 55%;}
 .ow-spark {flex: 0 0 auto; align-self: center;} .ow-peak {flex: 0 0 4.6rem; text-align: right; font-size: 0.85rem;}
-.ow-peak small {color: #5a6475;}
+.ow-dot {display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: #c9ced8;
+  flex: 0 0 0.8rem; margin: 0 0.2rem;}
+.ow-peak small, .ow-sub {color: #5a6475; font-size: 0.8rem; font-weight: 400;}
+.ow-peak {flex: 0 0 5.6rem;}
 .ow-row.bad .ow-why {color: #8a4b00; font-weight: 600;}
 </style>""")
 
@@ -203,7 +218,8 @@ def level_label(level: str, lang: str) -> tuple[str, str]:
 
 # ----------------------------------------------------------------------------------------- data
 def load(now):
-    ents = q("SELECT id, key, name, kind, rails, rails_source, category FROM entity WHERE active ORDER BY name")
+    ents = q("SELECT id, key, name, official_name, kind, rails, rails_source, category FROM entity WHERE active "
+             "ORDER BY name")
     inc = q("SELECT i.*, e.name, e.key FROM incident i JOIN entity e ON e.id = i.entity_id "
             "WHERE i.status IN ('suspected', 'confirmed', 'reported') ORDER BY i.opened_at DESC")
     runs = q("SELECT * FROM run WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1")
@@ -300,9 +316,10 @@ def alert_card(r, lang, admin=False, closed=False):
             for a in ev.get("advisories", [])[:2]:
                 st.link_button(f"📢 {t('official', lang)}", a["url"])
             for n in ev.get("news", [])[:2]:
-                st.link_button(f"📰 {n['source']}", n["url"])
-            if ev.get("x_search"):
+                st.link_button(f"📰 {t('news_btn', lang)} ({n['source']})", n["url"])
+            if admin and ev.get("x_search"):  # operator only: the public page never leads to people's posts
                 st.link_button(f"🔎 {t('see_x', lang)}", ev["x_search"])
+        st.caption(f"[🔗 {t('link', lang)}]({APP_URL}?alert={int(r.id)}{'&lang=fil' if lang == 'fil' else ''})")
         if admin:
             st.caption(f"Operator: status {r.status} · {r.summary} · text: {r.public_source}")
 
@@ -326,22 +343,24 @@ def overview(lang, admin=False):
     if len(inc[inc.key != "rails"]) >= config.NETWORK_MIN_ENTITIES:
         st.error("🔴 " + t("rail_wide", lang))
 
+    shared_alert(lang, admin)
+    cov = coverage(ents)
+    picker(lang, ents, inc, reports, now)
     if not inc.empty:
         inc = inc.assign(rank=inc.level.map(lambda lv: -protocol.LEVELS.get(lv, protocol.LEVELS["user_reports"])[3]))
         for r in inc.sort_values(["rank", "opened_at"]).itertuples():
             alert_card(r, lang, admin)
-        st.caption("🔐 " + protocol.SAFETY_LINE[lang] + " " + t("closes", lang))
+        st.info("🔐 " + protocol.SAFETY_LINE[lang])
 
     recent = q("""SELECT i.*, e.name, e.key FROM incident i JOIN entity e ON e.id = i.entity_id
                   WHERE i.status = 'resolved' AND i.closed_at >= :since ORDER BY i.closed_at DESC""",
                since=now - timedelta(hours=config.RECENT_RESOLVED_H))
     if not recent.empty:
         with st.expander(f"🗂️ {t('recent', lang).format(h=config.RECENT_RESOLVED_H)} · {len(recent)}"):
-            st.caption(t("recent_note", lang))
+            st.caption(t("closes", lang) + " " + t("recent_note", lang))
             for r in recent.itertuples():
                 alert_card(r, lang, admin, closed=True)
 
-    cov = coverage(ents)
     activity_chart(lang, ents, reports, now, cov)
     institutions_section(lang, ents, inc, reports, now, cov)
     what_people_report(lang, reports)
@@ -357,7 +376,7 @@ def why(e, open_by, per_1h, per_day, lang, cov=None) -> tuple[str, str, bool]:
         thin = cov is not None and e.kind != "operator" and not (c.get("x") and (c.get("web") or c.get("notices")))
         extra = f" · {tn('n_reports_day', n_day, lang)}" if n_day else ""
         extra += f" · {t('limited', lang)}" if thin else ""
-        return "🟢", ("No signals" if lang == "en" else "Walang senyales") + extra, False
+        return "⚪", ("No signals" if lang == "en" else "Walang senyales") + extra, False
     r = open_by[e.id]
     ev = json.loads(r.evidence or "{}")
     icon, _ = level_label(r.level, lang)
@@ -416,46 +435,81 @@ def activity_chart(lang, ents, reports, now, cov):
     for ent_id, r in reports.groupby("entity_id"):
         counts = (pd.to_datetime(r.created_at) + PHT).dt.floor("h").value_counts()
         series = [int(counts.get(h, 0)) for h in hours]
-        rows.append({"who": names.get(ent_id, "?"), "trend": series, "peak": max(series), "today": len(r)})
+        rows.append({"id": ent_id, "who": names.get(ent_id, "?"), "trend": series, "peak": max(series),
+                     "today": len(r)})
     rows.sort(key=lambda x: (-x["peak"], -x["today"]))
+    thr = thresholds(now)
+    for x in rows:
+        x["thr"] = thr.get(x["id"], config.X_SPIKE_MIN)
     top = max([config.X_SPIKE_MIN] + [x["peak"] for x in rows])
-    of = "of" if lang == "en" else "sa"
     today_w = "today" if lang == "en" else "ngayon"
+    cap = 4 * config.X_MAX_RESULTS  # 4 searches an hour, at most X_MAX_RESULTS posts each
 
-    def spark(series: list[int]) -> str:
+    def spark(series: list[int], thr: int) -> str:
         w, h = 84, 22
+        y_thr = h - 1 - min(thr, top) * (h - 2) / top
         pts = " ".join(f"{i * w / 23:.1f},{h - 1 - v * (h - 2) / top:.1f}" for i, v in enumerate(series))
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
-               f'<line x1="0" y1="1" x2="{w}" y2="1" stroke="#c3c9d4" stroke-dasharray="3 3" stroke-width="1"/>'
-               f'<polyline points="{pts}" fill="none" stroke="{ACCENT}" stroke-width="1.6" '
+               f'<line x1="0" y1="{y_thr:.1f}" x2="{w}" y2="{y_thr:.1f}" stroke="#c3c9d4" stroke-dasharray="3 3" '
+               f'stroke-width="1"/><polyline points="{pts}" fill="none" stroke="{ACCENT}" stroke-width="1.6" '
                f'stroke-linejoin="round"/></svg>')
         import base64  # st.html strips inline <svg>; as an image it's kept
         return (f'<img alt="hourly reports" width="{w}" height="{h}" '
                 f'src="data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()}">')
 
+    def peak(x) -> str:
+        n = f"{x['peak']}+" if x["peak"] >= cap else str(x["peak"])
+        if x["peak"] >= x["thr"]:
+            return f'<b>{n}</b> 🟠<br><small>{t("above", lang)}</small>'
+        return f'<b>{n}</b><br><small>{t("alert_at", lang)} {x["thr"]}</small>'
+
     body = "".join(
-        f'<div class="ow-row"><span class="ow-name">{html_escape(x["who"])}</span>'
-        f'<span class="ow-spark">{spark(x["trend"])}</span>'
-        f'<span class="ow-peak"><b>{x["peak"]}</b> {of} {config.X_SPIKE_MIN}<br><small>{x["today"]} {today_w}</small>'
-        f'</span></div>' for x in rows)
+        f'<div class="ow-row"><span class="ow-name">{html_escape(x["who"])}<br>'
+        f'<small class="ow-sub">{x["today"]} {today_w}</small></span>'
+        f'<span class="ow-spark">{spark(x["trend"], x["thr"])}</span>'
+        f'<span class="ow-peak">{peak(x)}</span></div>' for x in rows)
     st.html(f'<div class="ow-list">{body}</div>')
-    st.caption(("Line: reports per hour over the last 24 hours; the dotted top is the alert level. \"3 of {m}\" = "
-                "3 reports in the busiest hour, {m} needed for an alert. Pick an institution below for its chart."
-                if lang == "en" else
-                "Linya: ulat kada oras sa nakaraang 24 oras; ang tuldok-tuldok sa itaas ay ang antas ng alerto. "
-                "\"3 sa {m}\" = 3 ulat sa pinakamaraming oras, {m} ang kailangan para sa alerto. Pumili ng "
-                "institusyon sa ibaba para sa chart nito.").format(m=config.X_SPIKE_MIN))
+    st.caption(("Line: reports per hour, last 24 hours; dotted line: the alert level. Big number: reports in the "
+                "busiest hour." if lang == "en" else
+                "Linya: ulat kada oras, nakaraang 24 oras; tuldok-tuldok: antas ng alerto. Malaking numero: ulat "
+                "sa pinakamaraming oras."))
 
 
-def institutions_section(lang, ents, inc, reports, now, cov=None):
+@st.cache_data(ttl=60)
+def thresholds(_now) -> dict[int, int]:
+    """Reports in one hour each institution needs for an alert, from the same rule the collector uses."""
+    from sqlalchemy.orm import Session
+    from outagewatch import detect
+    with Session(_engine()) as s:
+        reps = detect.problem_reports(s, _now)
+    return {ent: detect.alert_threshold([t_ for t_, _, _ in v], _now) for ent, v in reps.items()}
+
+
+def picker(lang, ents, inc, reports, now):
     st.subheader(t("find", lang))
     names = sorted(n for n in ents.name if not n.startswith("InstaPay /")) + \
         [n for n in ents.name if n.startswith("InstaPay /")]
-    pick = st.selectbox(t("pick", lang), names, index=None, placeholder="BPI, GCash, Maya, BDO ...",
+    pick = st.selectbox(t("pick", lang), names, index=None, placeholder=t("pick_ph", lang),
                         label_visibility="collapsed")
     if pick:
         institution_detail(lang, ents[ents.name == pick].iloc[0], inc, reports, now)
 
+
+def shared_alert(lang, admin=False):
+    """?alert=<id>: a stable link to one alert (any status), for sharing and citing."""
+    aid = st.query_params.get("alert", "")
+    if not aid.isdigit():
+        return
+    r = q("SELECT i.*, e.name, e.key FROM incident i JOIN entity e ON e.id = i.entity_id WHERE i.id = :i", i=int(aid))
+    if r.empty:
+        st.caption(t("not_found", lang))
+        return
+    st.markdown(f"**🔗 {t('shared', lang)}**")
+    row = next(r.itertuples())
+    alert_card(row, lang, admin, closed=row.status in ("resolved", "false_alarm"))
+
+
+def institutions_section(lang, ents, inc, reports, now, cov=None):
     open_by = {r.entity_id: r for r in inc.itertuples()}
     per_day = reports.groupby("entity_id").size().to_dict() if not reports.empty else {}
     hour_ago = pd.Timestamp(now - timedelta(hours=1))
@@ -465,8 +519,11 @@ def institutions_section(lang, ents, inc, reports, now, cov=None):
     for e in ents.itertuples():
         dot, reason, bad = why(e, open_by, per_1h, per_day, lang, cov)
         tip = html_escape(coverage_note(cov[e.id], lang)) if cov and e.id in cov else ""
+        if getattr(e, "official_name", "") and e.official_name != e.name:
+            tip = html_escape(e.official_name) + (" · " + tip if tip else "")
         rows.append((not bad, e.name.startswith("InstaPay /"), e.name.lower(), dot, e.name, reason, bad, tip))
-    html = "".join(f'<div class="ow-row{" bad" if bad else ""}" title="{tip}"><span>{dot}</span>'
+    html = "".join(f'<div class="ow-row{" bad" if bad else ""}" title="{tip}">'
+                   f'{'<span class="ow-dot"></span>' if dot == "⚪" else f"<span>{dot}</span>"}'
                    f'<span class="ow-name">{name}</span><span class="ow-why">{reason}</span></div>'
                    for *_, dot, name, reason, bad, tip in sorted(rows))
     st.markdown(f"**{t('all', lang)}**", help=t("list_help", lang))
@@ -476,8 +533,10 @@ def institutions_section(lang, ents, inc, reports, now, cov=None):
 def institution_detail(lang, e, inc, reports, now):
     mine = inc[inc.entity_id == e.id]
     with st.container(border=True):
+        if e.get("official_name") and e["official_name"] != e["name"]:
+            st.caption(e["official_name"])
         if mine.empty:
-            st.markdown(f"**🟢 {e['name']}: {t('ok', lang)}**")
+            st.markdown(f"**⚪ {e['name']}: {t('ok', lang)}**")
         else:
             icon, label = level_label(mine.iloc[0].level, lang)
             st.markdown(f"**{icon} {e['name']}: {label}**")
@@ -516,12 +575,11 @@ def what_people_report(lang, reports):
     counts.columns = ["symptom", "reports"]
     counts["label"] = counts.symptom.map(lambda x: SYMPTOM_WORDS[lang].get(x, x))
     st.subheader(t("what", lang))
-    chart = alt.Chart(counts).mark_bar(color=ACCENT, cornerRadiusTopRight=4, cornerRadiusBottomRight=4).encode(
-        y=alt.Y("label:N", sort="-x", title=None), x=alt.X("reports:Q", title=None, axis=alt.Axis(tickMinStep=1)),
-        tooltip=["label", "reports"]).properties(height=max(120, 28 * len(counts)))
-    st.altair_chart(chart, width="stretch")
-    st.caption("Counted from posts our AI classified as service problems. We show counts only, never anyone's "
-               "posts or usernames." if lang == "en" else
+    st.html('<div class="ow-list">' + "".join(
+        f'<div class="ow-row"><span class="ow-name" style="font-weight:400">{html_escape(r.label)}</span>'
+        f'<span class="ow-peak"><b>{r.reports}</b></span></div>' for r in counts.itertuples()) + "</div>")
+    st.caption("Number of problem reports in the last 24 hours, by what people say is wrong. We show counts only, "
+               "never anyone's posts or usernames." if lang == "en" else
                "Bilang mula sa mga post na itinuring ng aming AI na problema sa serbisyo. Bilang lang ang "
                "ipinapakita, hindi ang post o username ng sinuman.")
 
@@ -553,8 +611,13 @@ def website_checks(lang):
                   WHERE t.kind = 'uptime' AND t.active AND c.id = (SELECT MAX(c2.id) FROM check_result c2
                   WHERE c2.target_id = t.id) ORDER BY e.name""")
     if not latest.empty:
-        latest["last checked (PHT)"] = latest.ts.map(pht)
-        st.dataframe(latest.drop(columns="ts"), hide_index=True, width="stretch")
+        words = {"up": "✅ answers", "slow": "🐢 slow", "down": "❌ not responding", "maintenance": "🛠️ maintenance",
+                 "blocked": "🚫 refuses monitors", "error": "⚠️ error page", "skipped": "⏭️ not checked from abroad"}
+        st.dataframe(pd.DataFrame({
+            "Institution": latest.institution + latest.label.map(lambda x: "" if x == "website" else f" ({x})"),
+            "Result": latest.state.map(lambda x: words.get(x, x)),
+            "Checked (PHT)": latest.ts.map(lambda x: pht(x, "%I:%M %p")),
+        }), hide_index=True, width="stretch")
     hist = q("""SELECT e.name AS institution, t.label, c.ts, c.state, c.latency_ms, c.http_status FROM check_result c
                 JOIN target t ON t.id = c.target_id JOIN entity e ON e.id = t.entity_id
                 WHERE t.kind = 'uptime' AND t.active AND c.ts >= :since""", since=now - timedelta(hours=24))
@@ -564,9 +627,9 @@ def website_checks(lang):
     hist["target"] = hist.institution + " · " + hist.label
     states = [s for s in CHECK_COLORS if s in set(hist.state)]
     chart = alt.Chart(hist).mark_tick(thickness=3, size=14).encode(
-        x=alt.X("time (PHT):T", title=None, axis=alt.Axis(grid=False)),
+        x=alt.X("time (PHT):T", title=None, axis=alt.Axis(grid=False, format="%I %p", labelAngle=0)),
         y=alt.Y("target:N", title=None),
-        color=alt.Color("state:N", title="Result", scale=alt.Scale(domain=states, range=[CHECK_COLORS[s] for s in states]),
+        color=alt.Color("state:N", title=None, scale=alt.Scale(domain=states, range=[CHECK_COLORS[s] for s in states]),
                         legend=alt.Legend(orient="top")),
         tooltip=["target", alt.Tooltip("time (PHT):T", format="%b %d %I:%M %p"), "state", "http_status", "latency_ms"],
     ).properties(height=max(200, 20 * hist.target.nunique()))
@@ -575,7 +638,7 @@ def website_checks(lang):
 
 def history(lang):
     now = utcnow()
-    h = q("""SELECT e.name, i.status, i.level, i.opened_at, i.closed_at, i.public_headline_en, i.public_headline_fil,
+    h = q("""SELECT i.id, e.name, i.status, i.level, i.opened_at, i.closed_at, i.public_headline_en, i.public_headline_fil,
              i.correction FROM incident i JOIN entity e ON e.id = i.entity_id
              WHERE i.opened_at >= :since ORDER BY i.opened_at DESC""", since=now - timedelta(days=30))
     if h.empty:
@@ -586,21 +649,34 @@ def history(lang):
         icon, label = level_label(r.level or ("resolved" if r.status == "resolved" else "user_reports"), lang)
         if r.status == "false_alarm":
             icon, label = level_label("false_alarm", lang)
-        rows.append({"": icon, "Institution": r.name, "Status": label, "Opened (PHT)": pht(r.opened_at),
-                     "Ended (PHT)": pht(r.closed_at),
-                     "Summary": r.correction or ((r.public_headline_fil if lang == "fil" else r.public_headline_en) or "")})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.caption("False alarms stay listed with the reason, per our information protocol." if lang == "en" else
-               "Nananatiling nakalista ang mga maling alerto kasama ang dahilan.")
+        end = r.closed_at if pd.notna(r.closed_at) else None
+        mins = int((pd.Timestamp(end or now) - pd.Timestamp(r.opened_at)).total_seconds() // 60)
+        dur = f"{mins // 60} h {mins % 60} min" if mins >= 60 else f"{mins} min"
+        rows.append({"id": r.id, "icon": icon, "institution": r.name, "status": label,
+                     "opened_pht": pht(r.opened_at), "ended_pht": pht(end) if end else "",
+                     "duration": dur + ("" if end else (" so far" if lang == "en" else " hanggang ngayon")),
+                     "summary": r.correction or ((r.public_headline_fil if lang == "fil" else r.public_headline_en) or "")})
+    st.html('<div class="ow-list">' + "".join(
+        f'<div class="ow-row" style="display:block"><b>{x["icon"]} {html_escape(x["institution"])}</b> · {x["status"]}'
+        f'<br><small class="ow-sub">{x["opened_pht"]} → {x["ended_pht"] or ("now" if lang == "en" else "ngayon")}'
+        f' · {x["duration"]}</small>'
+        + (f'<br><small>{html_escape(x["summary"])}</small>' if x["summary"] else "")
+        + f'<br><small><a href="{APP_URL}?alert={x["id"]}" target="_blank">🔗 {t("link", lang)}</a></small></div>'
+        for x in rows) + "</div>")
+    st.download_button("⬇️ Download (CSV)" if lang == "en" else "⬇️ I-download (CSV)",
+                       pd.DataFrame(rows).drop(columns="icon").to_csv(index=False).encode(),
+                       file_name="ph-payments-alerts-30d.csv", mime="text/csv")
+    st.caption("Last 30 days. Times are Philippine time. False alarms stay listed with the reason, per our "
+               "information protocol." if lang == "en" else
+               "Nakaraang 30 araw, oras sa Pilipinas. Nananatiling nakalista ang mga maling alerto kasama ang "
+               "dahilan.")
 
 
 def about(lang):
     now = utcnow()
     runs = q("SELECT * FROM run WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1")
     st.markdown("**" + t("freshness", lang) + "**")
-    rows = [(name, pht(ts), ago(ts, lang), note) for name, ts, note in source_ages(now, runs, lang)]
-    st.dataframe(pd.DataFrame(rows, columns=["Source", "Last checked (PHT)", "Age", "Notes"]),
-                 hide_index=True, width="stretch")
+    st.markdown("\n".join(f"- **{name}**: {ago(ts, lang)} ({note})" for name, ts, note in source_ages(now, runs, lang)))
     st.caption(f"The monitor runs about every {EVERY_MIN} minutes and the page refreshes every minute. Website "
                "checks run from cloud servers in the US, so a site that limits overseas traffic can look different "
                "from inside the Philippines. Alert texts are written by AI from the evidence and checked against our "
@@ -611,16 +687,25 @@ def about(lang):
         yes = lambda b: "✅" if b else "—"  # noqa: E731
         st.markdown("**What we can see for each institution**" if lang == "en" else
                     "**Ano ang nakikita namin sa bawat institusyon**")
-        st.dataframe(pd.DataFrame([{"Institution": e.name, "Reports on X": yes(cov[e.id]["x"]),
-                                    "Official notices": yes(cov[e.id]["notices"]), "Website": yes(cov[e.id]["web"]),
+        st.dataframe(pd.DataFrame([{"Institution": e.name, "X": yes(cov[e.id]["x"]),
+                                    "Notices": yes(cov[e.id]["notices"]), "Web": yes(cov[e.id]["web"]),
                                     "News": "✅"} for e in ents.itertuples()]), hide_index=True, width="stretch")
-        st.caption("Website checks run from cloud servers in the US; some banks' websites refuse them. X searches are "
-                   "added one at a time after checking how many posts they return, because each search costs money.")
-    contact = (config.CONTACT_URL or REPO_URL).rstrip("/")
-    issues = contact + "/issues" if "github.com" in contact else contact
-    st.markdown(f"**Who runs this?** An independent volunteer project, not a company or a government office. "
-                f"The code and the rules are public: [{contact.split('//')[-1]}]({contact}). "
-                f"Spotted a wrong alert? [Tell us here]({issues}): corrections stay visible in History.")
+        st.caption("X = problem reports on X · Notices = the institution's own advisories or X account · Web = its "
+                   "website answers our checks (from the US). Each X search costs money, so they're added one at a "
+                   "time.")
+    email = os.environ.get("OW_CONTACT_EMAIL", "")
+    issues = REPO_URL + "/issues"
+    reach = (f"email **{email}** or [open an issue]({issues})" if email else f"[open an issue on GitHub]({issues})")
+    st.markdown(f"""**Who runs this?** An independent volunteer project, not a company or a government office. The
+code and the rules are public: [{REPO_URL.split('//')[-1]}]({REPO_URL}).
+
+**Spotted a wrong alert? Are you from one of the institutions?** {reach}. We review corrections within a day; a
+corrected alert stays visible in History with the reason.
+
+**Citing this page:** each alert has its own link (🔗). Please describe it as *"users on X reported…, according to
+an unofficial monitor"*, not as a confirmed outage, unless the level says the institution confirmed it.
+
+**How we decide:** [our public information protocol]({PROTOCOL_URL}).""")
     st.divider()
     st.markdown(f"""
 **{t('unofficial', lang)}**
@@ -634,6 +719,7 @@ def about(lang):
 - **Websites:** whether each institution's public website answers. This is a secondary signal.
 
 **How alerts work**
+
 Fixed rules decide when an alert opens, for example when problem reports are well above normal, or when an
 institution or a news outlet reports a problem. The AI only labels posts and writes the explanation, following
 our public information protocol: no claims about any institution's financial health, no usernames, and the
@@ -647,8 +733,16 @@ level of certainty is always stated.
 | {protocol.LEVELS['site_unreachable'][0]} {protocol.LEVELS['site_unreachable'][1]} | Our checks couldn't reach the website |
 | {protocol.LEVELS['false_alarm'][0]} {protocol.LEVELS['false_alarm'][1]} | We checked, and the alert was wrong |
 
-**Privacy:** we keep post text for at most {config.RETENTION_DAYS} days to classify and count it, never show it,
-and never show usernames. Links to X open X's own search page.
+**Privacy notice**
+- *What we collect:* public posts on X that match our problem searches (text, time, post id; no usernames or
+  profiles), public news headlines and official notices.
+- *Why:* to count reports of payment problems, a public-interest purpose. We never show anyone's post or
+  username, and we never try to identify anyone.
+- *Who processes it:* the posts are sent to Anthropic (Claude, in the US) to be labelled; it doesn't use them to
+  train its models. The data is stored in a database hosted by Neon.
+- *How long:* post text is deleted after {config.RETENTION_DAYS} days, and the post id is replaced with a one-way
+  code, so only counts remain.
+- *Your rights:* if you think a post of yours is in our data, contact us (see above) and we'll delete it.
 
 **Safety:** {protocol.SAFETY_LINE['en']}
 
@@ -789,7 +883,16 @@ def trial_section():
                        FROM x_post p JOIN ai_label l ON l.item_kind = 'x' AND l.item_id = p.id
                        WHERE p.id IN ({marks})""", **{f"p{i}": v for i, v in enumerate(ids)})
         sample["created_at"] = sample.created_at.map(pht)
+        sample["text"] = sample.text.map(mask)
         st.dataframe(sample, hide_index=True, width="stretch")
+
+
+def mask(text: str) -> str:
+    """Admin views: hide account/phone/reference numbers, emails and @handles people put in their own posts."""
+    import re
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[email]", text or "")
+    text = re.sub(r"@\w{2,}", "@[user]", text)
+    return re.sub(r"\d(?:[\s-]?\d){5,}", "[number]", text)
 
 
 def admin():
@@ -878,6 +981,8 @@ def admin():
                LEFT JOIN ai_label l ON l.item_kind = 'x' AND l.item_id = p.id
                WHERE p.created_at >= :s ORDER BY p.created_at DESC""", s=now - timedelta(hours=24))
     lab["created_at"] = lab.created_at.map(pht)
+    lab["text"] = lab.text.map(mask)
+    st.caption("Numbers, emails and @handles in post text are masked.")
     st.dataframe(lab, hide_index=True, width="stretch")
     nl = q("""SELECT n.found_at, s.name AS source, n.title, n.hint, l.category, l.entity_key, l.summary
               FROM news_item n JOIN news_source s ON s.key = n.source_key
@@ -943,7 +1048,7 @@ with head:
                                        label_visibility="collapsed", width="content")
 lang = "fil" if lang_choice == "FIL" else "en"
 st.title(t("title", lang))
-st.caption(t("subtitle", lang) + " " + t("unofficial", lang))
+st.caption(t("subtitle", lang) + " **" + t("unofficial", lang) + "**")
 
 show_admin = st.query_params.get("admin") == "1"
 names = [t("tab_now", lang), t("tab_checks", lang), t("tab_history", lang), t("tab_about", lang)] + \

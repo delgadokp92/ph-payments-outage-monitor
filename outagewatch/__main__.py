@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     lp = sub.add_parser("loop", help="local stand-in for the cron: collect every N minutes until Ctrl+C")
     lp.add_argument("--every", type=float, default=15, help="minutes between runs (default 15)")
     sub.add_parser("x-plan", help="print X queries and worst-case cost; never calls X")
+    wd = sub.add_parser("watchdog", help="exit 1 if no collector run finished recently (GitHub then emails the owner)")
+    wd.add_argument("--minutes", type=int, default=60)
     xr = sub.add_parser("x-resume", help="un-suspend an X query after tightening it")
     xr.add_argument("key")
     ii = sub.add_parser("institutions-import", help="read the BSP participant-list PDFs with Claude -> institutions.csv")
@@ -100,6 +102,20 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:
             print(f"(could not record the outcome in the database: {type(e).__name__})")
         return 0 if ok else 1
+    elif a.cmd == "watchdog":
+        from datetime import timedelta
+        from sqlalchemy import func, select
+        from . import db as dbm
+        dbm.init_db()
+        with dbm.session() as s:
+            last = s.scalar(select(func.max(dbm.Run.finished_at)))
+        age = (dbm.utcnow() - last) if last else None
+        if age is None or age > timedelta(minutes=a.minutes):
+            print(f"ALERT: no collector run finished in the last {a.minutes} min (last: {last} UTC). "
+                  "Check cron-job.org and the collect workflow.")
+            return 1
+        print(f"ok: last run finished {int(age.total_seconds() // 60)} min ago")
+        return 0
     elif a.cmd == "trial-report":
         from . import db as dbm, trial
         dbm.init_db()

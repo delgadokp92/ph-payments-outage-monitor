@@ -9,6 +9,8 @@ import json
 from datetime import timedelta
 
 import httpx
+import os
+
 import pytest
 from sqlalchemy import select
 
@@ -96,6 +98,13 @@ class FakeX:
 @pytest.fixture
 def aienv(tmp_path, monkeypatch):
     db = f"sqlite:///{tmp_path / 'a.db'}"
+    pg = os.environ.get("OW_TEST_PG_URL", "")  # CI only: a throwaway Postgres (enforces column sizes; SQLite doesn't)
+    if pg:
+        from urllib.parse import urlsplit
+        from outagewatch.db import Base, engine
+        assert urlsplit(pg.replace("+psycopg", "")).hostname in ("localhost", "127.0.0.1"), "test DB must be local"
+        db = pg
+        Base.metadata.drop_all(engine(db))
     tf, qf, nf = tmp_path / "targets.yaml", tmp_path / "x_queries.yaml", tmp_path / "news.yaml"
     tf.write_text(TARGETS, encoding="utf-8")
     qf.write_text(QUERIES, encoding="utf-8")
@@ -253,9 +262,13 @@ def test_old_post_text_is_blanked(aienv):
     with session(db) as s:
         s.add(XPost(id="ancient", query_key="gcash", kind="complaint", entity_id=2,
                     created_at=utcnow() - timedelta(days=config.RETENTION_DAYS + 1), text="my acct 123"))
-    assert "blanked 1 old posts" in run().note
+    note = run().note
+    assert "blanked 1 old posts" in note and "coded 1 old post ids" in note
+    import hashlib
     with session(db) as s:
-        assert s.get(XPost, "ancient").text == ""
+        assert s.get(XPost, "ancient") is None  # the id leads back to the person, so it's replaced
+        coded = s.get(XPost, "h" + hashlib.sha256(b"ancient").hexdigest()[:31])
+        assert coded is not None and coded.text == ""
 
 
 @pytest.mark.parametrize("level", list(protocol.LEVELS))

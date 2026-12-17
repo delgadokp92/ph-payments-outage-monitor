@@ -241,3 +241,38 @@ def test_every_shipped_query_fits_the_x_limit():
         qs = xsearch.load_queries(s, root / "x_queries.yaml")
     too_long = {q.key: len(q.text) for q in qs if q.enabled and len(q.text) > xsearch.MAX_QUERY_LEN}
     assert not too_long
+
+
+def test_capped_search_stays_on_during_a_real_outage(tmp_path):
+    """A search that keeps hitting the cap is normally suspended as too broad, but not when most of its posts
+    are service problems: that's an outage, exactly when the search matters most."""
+    from datetime import timedelta
+    from outagewatch import config
+    from outagewatch.db import XPost, init_db, session, utcnow
+    db = f"sqlite:///{tmp_path / 't.db'}"
+    init_db(db)
+    now = utcnow()
+    with session(db) as s:
+        _outage_case(s, now)
+
+
+def _outage_case(s, now):
+    from datetime import timedelta
+    from outagewatch import config, xsearch
+    from outagewatch.db import AILabel, XCall, XPost, XQuery
+    s.add(XQuery(key="gcash"))
+    for i in range(config.X_SUSPEND_WINDOW):
+        s.add(XCall(query_key="gcash", http_status=200, returned=10, capped=True, ts=now - timedelta(minutes=15 * i)))
+    for i in range(8):
+        s.add(XPost(id=f"o{i}", query_key="gcash", kind="complaint", entity_id=None, created_at=now, text=""))
+        s.add(AILabel(item_kind="x", item_id=f"o{i}", model="test", prompt_version="t", category="service_problem" if i < 6 else "other"))
+    s.flush()
+    st = s.get(XQuery, "gcash")
+    xsearch._maybe_suspend(s, st)
+    assert not st.suspended
+    for i in range(8):  # now mostly unrelated: too broad -> suspended
+        s.get(AILabel, i + 1).category = "unrelated"
+    s.flush()
+    xsearch._maybe_suspend(s, st)
+    assert st.suspended
+

@@ -23,6 +23,7 @@ wording, levels or AI prompts.
 .venv/Scripts/python -m outagewatch loop --every 15        # local stand-in for the cron
 .venv/Scripts/python -m outagewatch x-plan                 # print X queries + worst-case cost; never calls X
 .venv/Scripts/python -m outagewatch x-resume <key>         # un-suspend an X query after tightening it
+.venv/Scripts/python -m outagewatch watchdog              # exit 1 if no run finished in 60 min (hourly workflow)
 .venv/Scripts/python -m outagewatch ai-status              # AI settings + spend; never calls Claude
 .venv/Scripts/python -m outagewatch false-alarm <id> "reason"  # public correction (kept visible)
 .venv/Scripts/python -m outagewatch institutions-import    # BSP participant-list PDFs -> institutions.csv (Claude)
@@ -31,7 +32,7 @@ wording, levels or AI prompts.
 .venv/Scripts/streamlit run streamlit_app.py               # dashboard on :8501 (?lang=fil, ?admin=1)
 ```
 
-With no `OW_DATABASE_URL`, everything uses `data/outagewatch.db` (SQLite). Production uses Postgres. A plain `postgresql://` URL is rewritten to psycopg 3. All settings are `OW_*` env vars in `outagewatch/config.py`. A git-ignored `.env` is also read (see `.env.example`); that is where the X token goes. `tests/conftest.py` makes tests ignore `.env` and keeps X and AI off, so tests can never spend money (Claude is `FakeLLM` in `tests/test_ai_news.py`). There is no linter. On Windows, set `PYTHONIOENCODING=utf-8` before printing status emoji or entity names.
+With no `OW_DATABASE_URL`, everything uses `data/outagewatch.db` (SQLite). Production uses Postgres. A plain `postgresql://` URL is rewritten to psycopg 3. All settings are `OW_*` env vars in `outagewatch/config.py`. A git-ignored `.env` is also read (see `.env.example`); that is where the X token goes. `tests/conftest.py` makes tests ignore `.env` and keeps X and AI off, so tests can never spend money (Claude is `FakeLLM` in `tests/test_ai_news.py`). There is no linter. `.github/workflows/tests.yml` also runs `tests/test_ai_news.py` on a throwaway Postgres (`OW_TEST_PG_URL`), because SQLite doesn't enforce column sizes and production does. On Windows, set `PYTHONIOENCODING=utf-8` before printing status emoji or entity names.
 
 ## Architecture
 
@@ -79,7 +80,7 @@ The X and AI steps are wrapped so their failures never stop uptime monitoring or
 
 **Advisories** (`advisories.py`): items come from RSS/Atom or from page links with at least 12 characters of text. Outage relevance (`OUTAGE_RE`, which includes some Filipino terms), planned versus unplanned (`PLANNED_RE`) and affected channels are judged from the **title only**. The first read of each advisory target is a baseline (`is_baseline`, history), so old posts never alert.
 
-**Targets** (`targets.yaml`): its header records, per site, what was probed and why entries are in or out. Read it before adding sites.
+**Targets** (`targets.yaml`): `name` is the short name people use (BPI, Metrobank), shown on the page; `official_name` is the legal name on the BSP lists (tooltip). its header records, per site, what was probed and why entries are in or out. Read it before adding sites.
 - **`ph_only: true`** is for sites that time out from US datacenters but work from the PH (BDO). Cloud runs (`config.IN_CLOUD`) record `skipped` for them without fetching. Without it, they cause false "Suspected" alerts about a named bank; that happened once, on 2026-12-16.
 - **Advisory `mode`:** the default `links` treats new links as items. `maintenance` is for pages that list schedules as text, such as BPI's: new text lines become one planned advisory per run, using the line hashes in `Target.snapshot`.
 - Only pages readable without a browser are added. JS-rendered pages read as empty.
@@ -93,7 +94,7 @@ The X and AI steps are wrapped so their failures never stop uptime monitoring or
 - a daily and monthly budget, checked *before* each request against its worst case, using our own `x_call` ledger
 - `max_results` 10, no pagination, no backfill (the first request uses `start_time`, then `since_id`)
 - **no expansions or user fields**, because user objects are billed separately. Official posts are attributed via `author_id` → `Entity.x_user_id`, looked up once through `/2/users/by`.
-- a query that keeps hitting the cap is suspended as too broad
+- a query that keeps hitting the cap is suspended as too broad, unless the AI labelled most of its recent posts as service problems (an outage, when the search matters most)
 - any HTTP error stops X for that pass, with no retry
 
 There are two kinds of query:

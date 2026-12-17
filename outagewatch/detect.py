@@ -89,16 +89,29 @@ def problem_reports(s: Session, now, days: int = 7) -> dict:
     return out
 
 
+def usual_rate(times: list, now) -> float:
+    """Usual problem reports per hour before the last hour (up to 7 days of history)."""
+    times = sorted(times)
+    if not times:
+        return 0.0
+    hours = max(1.0, min(24 * 7, ((now - timedelta(hours=1)) - times[0]).total_seconds() / 3600))
+    prior = sum(1 for t in times if now - timedelta(hours=1 + hours) <= t < now - timedelta(hours=1))
+    return prior / hours
+
+
+def alert_threshold(times: list, now) -> int:
+    """Reports in one hour needed for an alert: X_SPIKE_MIN, or X_SPIKE_RATIO x the usual rate if higher."""
+    import math
+    return max(config.X_SPIKE_MIN, math.ceil(config.X_SPIKE_RATIO * usual_rate(times, now) - 1e-9))
+
+
 def complaint_spike(s: Session, entity_id: int | None, now, reports: dict | None = None) -> int:
     """Reports in the last hour if that is a spike, else 0."""
     times = sorted(t for t, _, _ in (reports if reports is not None else problem_reports(s, now)).get(entity_id, []))
     last_hour = sum(1 for t in times if t >= now - timedelta(hours=1))
     if last_hour < config.X_SPIKE_MIN:
         return 0
-    first = times[0]
-    hours = max(1.0, min(24 * 7, ((now - timedelta(hours=1)) - first).total_seconds() / 3600))
-    prior = sum(1 for t in times if now - timedelta(hours=1 + hours) <= t < now - timedelta(hours=1))
-    return last_hour if last_hour >= config.X_SPIKE_RATIO * (prior / hours) else 0
+    return last_hour if last_hour >= config.X_SPIKE_RATIO * usual_rate(times, now) else 0
 
 
 def _news_for(s: Session, ent: Entity, since, category: str = "service_problem") -> list[dict]:

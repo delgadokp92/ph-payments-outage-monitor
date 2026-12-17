@@ -7,6 +7,43 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.3.0 (2026-12-17)
+
+A review of the whole page from the point of view of users, designers, data scientists, engineers, regulators, the
+media and data privacy.
+
+**Easier to read**
+- Common names everywhere: BPI, Metrobank, RCBC, China Bank, PCHC. The official name is in the tooltip.
+- "Your bank or e-wallet" is right under the summary.
+- Plainer summary: "2 of 17 may be having problems now".
+- The safety line stands on its own.
+- "No signals" uses a grey dot: it is not a guarantee that everything works.
+- "What people report" is a plain list.
+- History is phone-friendly: start, end and duration, plus a CSV download.
+- About and Websites fit a phone screen.
+
+**The real alert rule**
+- The X table shows each institution's real alert level: 8 reports an hour, or 3 times its usual rate if that is
+  higher.
+- A very busy hour shows as "40+".
+
+**Links and contact**
+- Each alert has its own link (`?alert=<id>`), for sharing and citing.
+- About now has a contact and corrections line, how to cite, and a link to the information protocol.
+
+**Privacy**
+- A privacy notice in About.
+- The public page no longer links to people's posts on X; admin only.
+- After the retention period, post ids are replaced by a one-way code and dropped from old trial reports.
+- The admin tab masks numbers, emails and @handles in post text.
+
+**Reliability**
+- A search that keeps filling up is no longer suspended when the AI says most of its posts are real service
+  problems: that is an outage, exactly when the search matters.
+- New `watchdog` command and hourly workflow: it fails, and GitHub emails you, when no run has finished in
+  60 minutes.
+- New `tests` workflow: runs the tests on every push, and the pipeline tests on a real Postgres.
+
 ## 2.2.5 (2026-12-17)
 
 - The PNB, Security Bank and EastWest X searches are looser, in the same way as BDO and UnionBank. Claude's labels screen out unrelated posts.

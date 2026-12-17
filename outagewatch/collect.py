@@ -209,7 +209,23 @@ def _poll_news(s: Session, feeds: list, resps: list) -> str:
 
 
 def _purge_old_text(s: Session) -> str:
-    """Data minimisation (protocol section 7): blank raw post text after RETENTION_DAYS."""
+    """Data minimisation (protocol section 7). After RETENTION_DAYS: blank raw post text, replace the post id with a
+    one-way code (an id leads straight back to the person), and drop post ids from old trial reports. Counts stay."""
+    import hashlib
+    import json
+    from sqlalchemy import update as _update
+    from .db import AILabel, TrialReport
     cutoff = utcnow() - timedelta(days=config.RETENTION_DAYS)
-    n = s.execute(update(XPost).where(XPost.created_at < cutoff, XPost.text != "").values(text="")).rowcount
-    return f"blanked {n} old posts" if n else ""
+    n = s.execute(_update(XPost).where(XPost.created_at < cutoff, XPost.text != "").values(text="")).rowcount
+    old = [pid for pid, in s.execute(select(XPost.id).where(XPost.created_at < cutoff, XPost.id.not_like("h%")))]
+    for pid in old:
+        code = "h" + hashlib.sha256(pid.encode()).hexdigest()[:31]
+        s.execute(_update(AILabel).where(AILabel.item_kind == "x", AILabel.item_id == pid).values(item_id=code))
+        s.execute(_update(XPost).where(XPost.id == pid).values(id=code))
+    day_cut = (cutoff + timedelta(hours=8)).strftime("%Y-%m-%d")
+    for rep in s.scalars(select(TrialReport).where(TrialReport.day < day_cut)):
+        data = json.loads(rep.data or "{}")
+        if data.pop("sample_post_ids", None) is not None:
+            rep.data = json.dumps(data)
+    done = [f"blanked {n} old posts" if n else "", f"coded {len(old)} old post ids" if old else ""]
+    return "; ".join(x for x in done if x)

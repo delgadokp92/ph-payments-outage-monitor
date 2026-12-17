@@ -1,0 +1,29 @@
+name: tests
+# Runs the tests on every push, twice: with SQLite (fast) and with the pipeline tests on a throwaway Postgres,
+# which enforces column sizes like production (Neon) does. SQLite doesn't, which is how the Dec 17 crash slipped by.
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: test, POSTGRES_DB: test}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt pytest
+      - name: Tests (SQLite)
+        run: python -m pytest -q
+      - name: Pipeline tests on Postgres
+        env:
+          OW_TEST_PG_URL: postgresql+psycopg://postgres:test@localhost:5432/test
+        run: python -m pytest -q tests/test_ai_news.py

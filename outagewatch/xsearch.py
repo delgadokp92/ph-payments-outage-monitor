@@ -9,7 +9,8 @@ Guards, in the order they apply:
 - no backfill: a query's first request starts from "now minus one interval"; after that since_id, or
   (if it has never matched a post) the time it last ran, at most MAX_LOOKBACK ago
 - no expansions or user fields (user objects are billed separately)
-- a query that hits the cap in most of its recent calls is suspended as too broad
+- a query that hits the cap in most of its recent calls is suspended as too broad, unless the AI labelled most
+  of its recent posts as real service problems: then it's an outage, the moment the search matters most
 - any HTTP error (401/402/403/429/5xx) stops X for this pass; never retried
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import httpx
 import yaml
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from . import advisories, config
@@ -277,7 +278,19 @@ def _maybe_suspend(s: Session, st: XQuery) -> None:
     recent = list(s.scalars(select(XCall).where(XCall.query_key == st.key, XCall.http_status == 200)
                             .order_by(XCall.id.desc()).limit(config.X_SUSPEND_WINDOW)))
     if len(recent) >= config.X_SUSPEND_WINDOW and sum(c.capped for c in recent) >= config.X_SUSPEND_CAPPED:
+        if _looks_like_outage(s, st.key, recent[-1].ts):
+            log.warning("X query %s keeps hitting the cap, but most posts are service problems: kept on", st.key)
+            return
         st.suspended = True
         st.suspended_reason = (f"hit the {config.X_MAX_RESULTS}-post cap in {sum(c.capped for c in recent)} of its "
                                f"last {len(recent)} calls: too broad. Tighten it, then `python -m outagewatch x-resume {st.key}`")
         log.warning("X query %s suspended: %s", st.key, st.suspended_reason)
+
+
+def _looks_like_outage(s: Session, key: str, since) -> bool:
+    """Most of the query's AI-labelled posts since `since` are service problems: a real outage, not a broad query."""
+    from .db import AILabel
+    cats = [c for c, in s.execute(select(AILabel.category).join(XPost, and_(AILabel.item_kind == "x",
+                                                                            AILabel.item_id == XPost.id))
+                                  .where(XPost.query_key == key, XPost.created_at >= since))]
+    return len(cats) >= 5 and sum(c == "service_problem" for c in cats) / len(cats) >= 0.5

@@ -36,3 +36,5 @@ Urgent items are flagged to the owner whenever they are seen:
 - **Correction.** Incident 1 (BDO, 2026-12-16) was marked a false alarm. Its website check ran from overseas servers.
 - **Collector outage.** Runs failed from 20:00 to about 20:45 PHT. The cause was a stamp that was too long for its database column, triggered by the BDO false-alarm update. Fixed in v2.2.1.
 - **X searches.** From v2.2.0: 15 problem-report searches plus the official accounts.
+- **Search changes on day 0.** On 2026-12-17, v2.2.3–v2.2.5 changed 7 searches: Maya was resumed; BDO, UnionBank, PNB, Security Bank and EastWest were loosened. Compare volumes from 2026-12-18 on; earlier days measured something narrower.
+- **Suspension rule changed (v2.3.0).** A capped search is no longer suspended when most of its posts are labelled service problems.
