@@ -4,7 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Purpose
 
-This is a public, unofficial monitor of outages in the Philippine retail payment system (InstaPay, PESONet, QR Ph, bank and e-wallet transfers, online banking). It uses **public signals only**: uptime checks of institutions' public websites, plus the advisories they post. It is a personal, non-commercial project; no non-public data of any kind is used, and everything here must be safe to show publicly. Internal transaction data was ruled out anyway: it only shows an outage after the fact.
+This is a public, unofficial monitor of problems in the Philippine retail payment system (InstaPay, PESONet, QR Ph,
+bank and e-wallet transfers, apps). The **main signal is social media** (X, by API; more open sources later).
+Supporting signals are Philippine news RSS, the institutions' own advisories and official X accounts, and, as a
+secondary signal, uptime checks of their public websites. Only public information is used, and everything must be
+safe to show publicly. It's a personal, non-commercial project. The audience is the public first, then regulators
+and journalists. All public text follows `docs/public-information-protocol.md`: read it before changing any
+wording, levels or AI prompts.
 
 ## Commands
 
@@ -17,16 +23,30 @@ This is a public, unofficial monitor of outages in the Philippine retail payment
 .venv/Scripts/python -m outagewatch loop --every 15        # local stand-in for the cron
 .venv/Scripts/python -m outagewatch x-plan                 # print X queries + worst-case cost; never calls X
 .venv/Scripts/python -m outagewatch x-resume <key>         # un-suspend an X query after tightening it
-.venv/Scripts/streamlit run streamlit_app.py               # dashboard on :8501
+.venv/Scripts/python -m outagewatch ai-status              # AI settings + spend; never calls Claude
+.venv/Scripts/python -m outagewatch false-alarm <id> "reason"  # public correction (kept visible)
+.venv/Scripts/python -m outagewatch institutions-import    # BSP participant-list PDFs -> institutions.csv (Claude)
+.venv/Scripts/python -m outagewatch institutions-match     # suggest official_name values for targets.yaml
+.venv/Scripts/streamlit run streamlit_app.py               # dashboard on :8501 (?lang=fil, ?admin=1)
 ```
 
-With no `OW_DATABASE_URL`, everything uses `data/outagewatch.db` (SQLite). Production uses Postgres. A plain `postgresql://` URL is rewritten to psycopg 3. All settings are `OW_*` env vars in `outagewatch/config.py`. A git-ignored `.env` is also read (see `.env.example`); that is where the X token goes. `tests/conftest.py` makes tests ignore `.env` and keeps X off, so tests can never spend money. There is no linter. On Windows, set `PYTHONIOENCODING=utf-8` before printing status emoji or entity names.
+With no `OW_DATABASE_URL`, everything uses `data/outagewatch.db` (SQLite). Production uses Postgres. A plain `postgresql://` URL is rewritten to psycopg 3. All settings are `OW_*` env vars in `outagewatch/config.py`. A git-ignored `.env` is also read (see `.env.example`); that is where the X token goes. `tests/conftest.py` makes tests ignore `.env` and keeps X and AI off, so tests can never spend money (Claude is `FakeLLM` in `tests/test_ai_news.py`). There is no linter. On Windows, set `PYTHONIOENCODING=utf-8` before printing status emoji or entity names.
 
 ## Architecture
 
 The design is free-tier friendly. **The collector is a one-shot command started by an external scheduler** (`.github/workflows/collect.yml`, cron every 15 min), not a resident process. **The Streamlit app only reads the DB.** It never fetches websites, so viewers can't generate traffic to bank sites.
 
-**Collector run** (`collect.run_once`): sync `targets.yaml` into the DB (removed entries are deactivated, never deleted) → fetch every active target → write one `Check` per target → `detect.mark_self_suspect` → `detect.update_incidents`. Hosts are fetched in parallel threads, but each host's URLs stay on one thread, so the per-host spacing holds. DB writes stay on the main thread.
+**Collector run** (`collect.run_once`):
+1. Sync `targets.yaml` into the DB. Removed entries are deactivated, never deleted.
+2. Fetch every active target and every `news.yaml` feed in one polite pass, writing one `Check` per target and new `NewsItem`s.
+3. `detect.mark_self_suspect`.
+4. X search (`xsearch.run`).
+5. AI labels (`ai.run`).
+6. `detect.update_incidents`, which sets the status, the public `level` and the `evidence` JSON.
+7. AI public text (`ai.refresh_public_text`).
+8. Blank raw post text older than `OW_RETENTION_DAYS`.
+
+The X and AI steps are wrapped so their failures never stop uptime monitoring or detection. Hosts are fetched in parallel threads, but each host's URLs stay on one thread, so the per-host spacing holds. DB writes stay on the main thread.
 
 **Polite fetching** (`fetch.py`). This is the user's standing rule. The fetcher obeys robots.txt, spaces requests to the same host `OW_PER_HOST_DELAY` apart, and treats 403/429 or a WAF block page as `blocked`. After that it leaves the host alone for the rest of the run. Never add retries, proxies, UA rotation or a headless browser to get around a refusal. The user agent identifies the project via `OW_CONTACT_URL` and never uses a personal email.
 
@@ -34,13 +54,34 @@ The design is free-tier friendly. **The collector is a one-shot command started 
 
 **Detection** (`detect.py`, whose docstring has the rules). An entity is `suspected` when any uptime target is `down` `OW_DOWN_CONSECUTIVE` times in a row. It becomes `confirmed` when a non-baseline outage advisory from the same entity also appeared within `OW_ADVISORY_WINDOW_H`. It is `reported` when there's an unplanned outage advisory but the checks are fine; app and rail problems are invisible to website checks. It is `resolved` when no `down` result appears in the last `OW_UP_CONSECUTIVE` checks. If more than `OW_SELF_FAIL_PCT`% of judged targets are down in one run, the monitor blames its own network (`Run.self_suspect`). That run is then excluded from detection and from `recent_checks`. The dashboard shows a "possible rail-wide issue" banner when at least `OW_NETWORK_MIN_ENTITIES` institutions are affected at once.
 
+**AI step** (`ai.py`). This is a fixed processing step, not a free-roaming agent.
+- **Labelling:** Claude Haiku labels new X posts and keyword-prefiltered news headlines (`news.hint`) into `ai_label`: category, institution (a tracked entity key, `rails`, or other), channels, symptoms, language, a personal-info flag, confidence, and a scrubbed summary. Raw rows are never changed.
+- **Public text:** Claude Sonnet writes the English/Filipino text per incident from its evidence. Server-side refusal fallbacks are on. The text must pass `protocol.check`, or `protocol.template` is published instead.
+- **Who decides alerts:** the AI **never decides whether an alert exists**. `detect.py` does, using the AI labels. Unlabelled posts count as before, so detection works with AI off.
+- **Guards:** a daily/monthly budget checked before every call against the `ai_call` ledger; any API error stops AI for the run; posts are sent as JSON data under a fixed output schema. Bump `LABEL_PROMPT_VERSION` or `EXPLAIN_PROMPT_VERSION` when you change a prompt.
+
+**Public information protocol** (`protocol.py` + `docs/public-information-protocol.md`, change them together):
+- **Levels:** the only status phrases allowed. The level is picked from the evidence, strongest first.
+- **Banned wording:** nothing about financial health, no handles or long numbers, no links, no alarm words.
+- **Length limits** on headlines and explanations.
+- **Safety line:** the OTP safety line is always added by the UI, never left to the AI.
+- **False alarms:** they stay visible with a public reason. After one, reports alone can't reopen an alert for `OW_FALSE_ALARM_QUIET_H`.
+
+**Institutions** (`institutions.py`):
+- **Source:** the official BSP participant-list PDFs (InstaPay, PESONet, QR Ph P2P/P2M, Bills Pay, eGovPay).
+- **Access:** bsp.gov.ph's robots.txt disallows automated readers. The importer asks politely, then reads copies a person downloaded into `data/bsp_lists/`. Never add a browser workaround here.
+- **Import:** Claude extracts the names into the committed `institutions.csv` and `institution_sources.csv` (URL, file hash, the list's as-of date).
+- **Rails shown:** a tracked entity's rails come **only** from that CSV, via `official_name` in `targets.yaml`. The `rails:` keys in targets.yaml are ignored.
+
+**News** (`news.py`, `news.yaml`): RSS headlines are read every run with the polite fetcher. The first read of each feed is history. Only headlines with both a payments/institution term and a problem term go to the AI. A headline the AI labels a service problem for an entity counts like an unplanned advisory: it opens a "reported" incident at level `in_news`.
+
 **Advisories** (`advisories.py`): items come from RSS/Atom or from page links with at least 12 characters of text. Outage relevance (`OUTAGE_RE`, which includes some Filipino terms), planned versus unplanned (`PLANNED_RE`) and affected channels are judged from the **title only**. The first read of each advisory target is a baseline (`is_baseline`, history), so old posts never alert.
 
 **Targets** (`targets.yaml`): its header records, per site, what was probed and why entries are in or out. Read it before adding sites.
 - **`ph_only: true`** is for sites that time out from US datacenters but work from the PH (BDO). Cloud runs (`config.IN_CLOUD`) record `skipped` for them without fetching. Without it, they cause false "Suspected" alerts about a named bank; that happened once, on 2026-12-16.
 - **Advisory `mode`:** the default `links` treats new links as items. `maintenance` is for pages that list schedules as text, such as BPI's: new text lines become one planned advisory per run, using the line hashes in `Target.snapshot`.
 - Only pages readable without a browser are added. JS-rendered pages read as empty.
-- The `rails` values are unverified, so the dashboard hides that column (`RAILS_VERIFIED`).
+- `aliases` help the AI and the news filter attribute posts. The `rails` entity (kind `rail`, no website) collects rail-wide problems.
 
 **Maintenance redirects:** when an uptime target redirects to a maintenance-looking path, its state is `maintenance`, which is in `FAILING`.
 
@@ -61,4 +102,8 @@ There are two kinds of query:
 
 - **GitHub Actions** runs the collector. It's free only in a public repo. Runs can start late, and schedules are disabled after 60 days without repo activity; the dashboard warns when the last run is over 30 min old. Runners are in US datacenters, so results can differ from a check made inside the PH.
 - **Neon Postgres.** The free plan has a monthly compute-hours limit, which is why the cron runs every 15 min rather than 5.
-- **Streamlit Community Cloud** hosts the dashboard. Put `OW_DATABASE_URL` in the app's Secrets (see `.streamlit/secrets.toml.example`).
+- **Streamlit Community Cloud** hosts the dashboard. Put `OW_DATABASE_URL` and `OW_ADMIN_PASSWORD` in the app's Secrets (see `.streamlit/secrets.toml.example`).
+  - The page layout and phone use: the page is "centered" for phones and comes in English/Filipino (`?lang=fil`).
+  - The Admin tab appears with `?admin=1` and is password-protected. It shows costs, runs, X searches, AI calls, raw items with their labels, and technical incident details.
+  - The public tabs never show costs, post text or usernames.
+- **Scheduling:** cron-job.org starts the workflow every 15 min via `workflow_dispatch`, using a fine-grained PAT scoped to this repo's Actions. GitHub's own cron is unreliable here and is only a backup. `ANTHROPIC_API_KEY` is a repo secret.

@@ -34,6 +34,7 @@ _SKIP_LINK = re.compile(r"^(#|javascript:|mailto:|tel:)", re.I)
 class Item:
     title: str
     url: str
+    published: str = ""  # feeds only: pubDate/updated as given
 
     @property
     def fingerprint(self) -> str:
@@ -65,8 +66,10 @@ def _extract_feed(text: str, base_url: str) -> list[Item]:
         title = (node.find("title").get_text(" ", strip=True) if node.find("title") else "")
         link = node.find("link")
         href = (link.get("href") or link.get_text(strip=True)) if link else ""
+        date = node.find(["pubDate", "published", "updated"])
         if title:
-            items.append(Item(title, urljoin(base_url, href) if href else base_url))
+            items.append(Item(title, urljoin(base_url, href) if href else base_url,
+                              date.get_text(strip=True) if date else ""))
     return items
 
 

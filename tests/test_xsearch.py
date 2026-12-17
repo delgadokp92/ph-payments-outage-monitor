@@ -178,8 +178,15 @@ def test_complaint_spike_is_suspected_only(xenv, monkeypatch):
     run()
     with session(db) as s:
         inc = s.scalars(select(Incident)).one()
-        assert inc.status == "suspected" and "complaints on X" in inc.summary
-        assert "mostly about: down / error" in inc.summary  # aggregate context, no post text
+        assert inc.status == "suspected" and "problem reports on X" in inc.summary
+        assert inc.level == "user_reports"
+        import json
+        assert json.loads(inc.evidence)["reports_1h"] == 9
+        # AI is off in tests: the public text is the protocol template, and it passes the protocol check
+        from outagewatch import protocol
+        assert inc.public_source.startswith("template#user_reports#")
+        assert protocol.check(inc.public_headline_en, inc.public_body_en) == []
+        assert protocol.check(inc.public_headline_fil, inc.public_body_fil) == []
 
 
 def test_plan_never_calls_x(xenv):

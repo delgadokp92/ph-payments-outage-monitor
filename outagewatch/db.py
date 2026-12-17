@@ -29,6 +29,10 @@ class Entity(Base):
     rails: Mapped[str] = mapped_column(String(200), default="")  # e.g. "instapay,pesonet"
     x_handle: Mapped[str] = mapped_column(String(32), default="")  # official X account, verified
     x_user_id: Mapped[str] = mapped_column(String(32), default="")  # looked up once (users are billed)
+    aliases: Mapped[str] = mapped_column(Text, default="")  # other names people use (AI attribution)
+    official_name: Mapped[str] = mapped_column(String(300), default="")  # name on the BSP lists
+    rails_source: Mapped[str] = mapped_column(String(200), default="")  # "official" when rails came from them
+    category: Mapped[str] = mapped_column(String(200), default="")  # as listed by the BSP
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     targets: Mapped[list["Target"]] = relationship(back_populates="entity")
 
@@ -91,7 +95,18 @@ class Incident(Base):
     opened_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    summary: Mapped[str] = mapped_column(Text, default="")
+    summary: Mapped[str] = mapped_column(Text, default="")  # technical summary (operator view)
+    # Public text, per docs/public-information-protocol.md. level is one of protocol.LEVELS.
+    level: Mapped[str] = mapped_column(String(32), default="")
+    evidence: Mapped[str] = mapped_column(Text, default="")  # JSON: what the alert is based on
+    evidence_hash: Mapped[str] = mapped_column(String(64), default="")
+    public_headline_en: Mapped[str] = mapped_column(Text, default="")
+    public_body_en: Mapped[str] = mapped_column(Text, default="")
+    public_headline_fil: Mapped[str] = mapped_column(Text, default="")
+    public_body_fil: Mapped[str] = mapped_column(Text, default="")
+    public_source: Mapped[str] = mapped_column(String(32), default="")  # ai:<model> | template
+    public_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    correction: Mapped[str] = mapped_column(Text, default="")  # false alarm: why (shown publicly)
     entity: Mapped[Entity] = relationship()
 
 
@@ -141,6 +156,67 @@ class XPost(Base):
     text: Mapped[str] = mapped_column(Text)
 
 
+class NewsSource(Base):
+    """One RSS feed from news.yaml."""
+    __tablename__ = "news_source"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(String(500))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    baselined: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_state: Mapped[str] = mapped_column(String(32), default="")
+    last_checked: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class NewsItem(Base):
+    __tablename__ = "news_item"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_key: Mapped[str] = mapped_column(String(64), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    title: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(String(1000))
+    found_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    is_baseline: Mapped[bool] = mapped_column(Boolean, default=False)  # in the feed at first read: history
+    hint: Mapped[bool] = mapped_column(Boolean, default=False)  # keyword pre-filter: worth an AI look
+
+
+class AILabel(Base):
+    """What the AI made of one raw item (an X post or a news item). The raw row is never changed."""
+    __tablename__ = "ai_label"
+    __table_args__ = (UniqueConstraint("item_kind", "item_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_kind: Mapped[str] = mapped_column(String(8))  # x | news
+    item_id: Mapped[str] = mapped_column(String(32), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    model: Mapped[str] = mapped_column(String(64))
+    prompt_version: Mapped[str] = mapped_column(String(16))
+    category: Mapped[str] = mapped_column(String(32))  # see ai.CATEGORIES
+    entity_key: Mapped[str] = mapped_column(String(64), default="")  # tracked entity, "rails", or ""
+    institution_name: Mapped[str] = mapped_column(String(200), default="")  # as mentioned
+    channels: Mapped[str] = mapped_column(String(200), default="")
+    symptoms: Mapped[str] = mapped_column(String(200), default="")
+    language: Mapped[str] = mapped_column(String(16), default="")
+    has_personal_info: Mapped[bool] = mapped_column(Boolean, default=False)
+    confidence: Mapped[str] = mapped_column(String(8), default="")  # high | medium | low
+    summary: Mapped[str] = mapped_column(Text, default="")  # neutral paraphrase, no names/handles/numbers
+
+
+class AICall(Base):
+    """One Claude API request (or one we decided not to make). The ledger for AI budgets."""
+    __tablename__ = "ai_call"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    purpose: Mapped[str] = mapped_column(String(16))  # label | explain | import
+    model: Mapped[str] = mapped_column(String(64), default="")
+    items: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    est_cost: Mapped[float] = mapped_column(default=0.0)
+    ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
 _engines: dict[str, object] = {}
 
 
@@ -161,6 +237,20 @@ _ADDED_COLUMNS = [
     ("target", "ph_only", "BOOLEAN DEFAULT FALSE"),
     ("target", "mode", "VARCHAR(16) DEFAULT 'links'"),
     ("target", "snapshot", "TEXT DEFAULT ''"),
+    ("entity", "aliases", "TEXT DEFAULT ''"),
+    ("entity", "official_name", "VARCHAR(300) DEFAULT ''"),
+    ("entity", "rails_source", "VARCHAR(200) DEFAULT ''"),
+    ("entity", "category", "VARCHAR(200) DEFAULT ''"),
+    ("incident", "level", "VARCHAR(32) DEFAULT ''"),
+    ("incident", "evidence", "TEXT DEFAULT ''"),
+    ("incident", "evidence_hash", "VARCHAR(64) DEFAULT ''"),
+    ("incident", "public_headline_en", "TEXT DEFAULT ''"),
+    ("incident", "public_body_en", "TEXT DEFAULT ''"),
+    ("incident", "public_headline_fil", "TEXT DEFAULT ''"),
+    ("incident", "public_body_fil", "TEXT DEFAULT ''"),
+    ("incident", "public_source", "VARCHAR(32) DEFAULT ''"),
+    ("incident", "public_updated_at", "TIMESTAMP"),
+    ("incident", "correction", "TEXT DEFAULT ''"),
 ]
 
 
@@ -188,6 +278,7 @@ def session(url: str | None = None):
         s.close()
 
 
-__all__ = ["Advisory", "Base", "Check", "Entity", "Incident", "Run", "Target", "XCall", "XPost", "XQuery",
+__all__ = ["AICall", "AILabel", "Advisory", "Base", "Check", "Entity", "Incident", "NewsItem", "NewsSource", "Run",
+           "Target", "XCall", "XPost", "XQuery",
            "engine", "init_db",
            "select", "session", "utcnow"]

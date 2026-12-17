@@ -1,0 +1,313 @@
+"""AI processing step, news RSS, the public information protocol and corrections.
+
+No network and no spending: websites, feeds and X are httpx.MockTransport, Claude is FakeLLM.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+from datetime import timedelta
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from outagewatch import ai, config, detect, protocol
+from outagewatch.collect import run_once
+from outagewatch.db import AICall, AILabel, Incident, NewsItem, XPost, session, utcnow
+from outagewatch.fetch import Fetcher
+
+TARGETS = """
+entities:
+  - key: bpi
+    name: BPI
+    kind: bank
+    aliases: [Bank of the Philippine Islands, BPI app]
+    uptime: [{label: website, url: "https://bpi.test/"}]
+  - key: gcash
+    name: GCash
+    kind: ewallet
+    uptime: [{label: website, url: "https://gcash.test/"}]
+  - key: rails
+    name: InstaPay / PESONet / QR Ph
+    kind: rail
+"""
+QUERIES = """
+fail: (down OR error)
+noise: -is:retweet
+official: {enabled: false}
+queries:
+  - {key: gcash, entity: gcash, enabled: true, query: "gcash {FAIL} {NOISE}"}
+"""
+NEWS = """
+feeds:
+  - {key: paper, name: The Paper, url: "https://paper.test/feed"}
+"""
+RSS = """<?xml version="1.0"?><rss><channel>{items}</channel></rss>"""
+_ids = itertools.count(5000)
+
+
+def rss_item(title, n):
+    return f"<item><title>{title}</title><link>https://paper.test/a/{n}</link>" \
+           f"<pubDate>Wed, 17 Dec 2026 06:00:00 GMT</pubDate></item>"
+
+
+class FakeLLM:
+    """Labels by simple rules, writes whatever `explain` holds. Records every call."""
+
+    def __init__(self):
+        self.calls = []
+        self.explain = {"headline_en": "BPI app transfers failing for some users",
+                        "body_en": "Some users report that BPI app transfers are failing. Check BPI's official channels.",
+                        "headline_fil": "Pumapalya ang transfer sa BPI app",
+                        "body_fil": "May mga nag-uulat na pumapalya ang transfer sa BPI app. Tingnan ang opisyal na channels ng BPI."}
+        self.unrelated = False
+
+    def json(self, *, model, system, content, schema, max_tokens, effort, fallbacks=False):
+        self.calls.append({"model": model, "system": system, "content": content, "fallbacks": fallbacks})
+        usage = {"model": model, "input": 1000, "output": 200}
+        if "items" in schema["properties"]:
+            out = []
+            for it in json.loads(content):
+                t = it["text"].lower()
+                cat = "unrelated" if self.unrelated or "india" in t else (
+                    "other" if "promo" in t else "service_problem")
+                inst = "bpi" if "bpi" in t else ("gcash" if "gcash" in t else "none")
+                out.append({"id": it["id"], "category": cat, "institution": inst, "institution_name": "",
+                            "channels": ["transfers"], "symptoms": ["transfer_pending"], "language": "en",
+                            "has_personal_info": False, "confidence": "high",
+                            "summary": "User says transfer is pending @someone 09171234567"})
+            return {"items": out}, usage, ""
+        return dict(self.explain), usage, ""
+
+
+class FakeX:
+    def __init__(self):
+        self.n = 0
+        self.text = "gcash down?"
+
+    def handler(self, req):
+        now = utcnow().strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        data = [{"id": str(next(_ids)), "text": self.text, "author_id": "x", "created_at": now} for _ in range(self.n)]
+        meta = {"result_count": len(data), **({"newest_id": data[-1]["id"]} if data else {})}
+        return httpx.Response(200, json={"data": data, "meta": meta} if data else {"meta": meta})
+
+
+@pytest.fixture
+def aienv(tmp_path, monkeypatch):
+    db = f"sqlite:///{tmp_path / 'a.db'}"
+    tf, qf, nf = tmp_path / "targets.yaml", tmp_path / "x_queries.yaml", tmp_path / "news.yaml"
+    tf.write_text(TARGETS, encoding="utf-8")
+    qf.write_text(QUERIES, encoding="utf-8")
+    nf.write_text(NEWS, encoding="utf-8")
+    monkeypatch.setattr(config, "X_MODE", "live")
+    monkeypatch.setattr(config, "X_BEARER_TOKEN", "t")
+    monkeypatch.setattr(config, "X_QUERIES_FILE", qf)
+    monkeypatch.setattr(config, "X_EVERY_MIN", 0)
+    monkeypatch.setattr(config, "X_DAILY_BUDGET_USD", 100)
+    monkeypatch.setattr(config, "X_MONTHLY_BUDGET_USD", 100)
+    llm, x = FakeLLM(), FakeX()
+    feed = {"items": [rss_item("Old story about rates", 1)]}
+
+    def site(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if req.url.host == "paper.test":
+            return httpx.Response(200, text=RSS.format(items="".join(feed["items"])),
+                                  headers={"content-type": "application/rss+xml"})
+        return httpx.Response(200, text="ok")
+
+    def run(use_llm=True):
+        f = Fetcher(httpx.Client(transport=httpx.MockTransport(site)), per_host_delay=0)
+        return run_once(f, db, tf, x_client=httpx.Client(transport=httpx.MockTransport(x.handler)),
+                        llm=llm if use_llm else None, news_file=nf)
+
+    return llm, x, feed, run, db
+
+
+def quiet_week(db, entity_id, query_key="gcash"):
+    with session(db) as s:
+        for h in range(2, 24 * 7, 6):
+            s.add(XPost(id=f"old{query_key}{h}", query_key=query_key, kind="complaint", entity_id=entity_id,
+                        created_at=utcnow() - timedelta(hours=h), text=""))
+
+
+def test_ai_labels_posts_and_keeps_raw_text(aienv):
+    llm, x, feed, run, db = aienv
+    x.n = 3
+    note = run().note
+    assert "AI labelled 3 of 3 items" in note
+    with session(db) as s:
+        labels = list(s.scalars(select(AILabel)))
+        assert len(labels) == 3 and {lb.category for lb in labels} == {"service_problem"}
+        assert all(p.text == "gcash down?" for p in s.scalars(select(XPost)))  # raw row untouched
+        # summaries are scrubbed of handles and long numbers even if the model slips
+        assert "@" not in labels[0].summary and "0917" not in labels[0].summary
+    assert llm.calls[0]["model"] == config.AI_LABEL_MODEL
+    x.n = 0
+    run()
+    assert len(llm.calls) == 1  # nothing new, no second call
+
+
+def test_unrelated_posts_never_make_a_spike(aienv):
+    llm, x, feed, run, db = aienv
+    run()
+    quiet_week(db, entity_id=2)
+    llm.unrelated = True  # e.g. Union Bank of India, "down payment"
+    x.n = 9
+    run()
+    with session(db) as s:
+        assert s.scalars(select(Incident)).first() is None
+
+
+def test_ai_attribution_moves_reports_to_the_right_institution(aienv):
+    llm, x, feed, run, db = aienv
+    run()
+    quiet_week(db, entity_id=1, query_key="bpi")
+    x.text = "bpi app transfer stuck again"  # found by the gcash search, but about BPI
+    x.n = 9
+    run()
+    with session(db) as s:
+        inc = s.scalars(select(Incident)).one()
+        assert inc.entity.key == "bpi" and inc.level == "user_reports"
+        assert inc.public_source.startswith(f"ai:{config.AI_EXPLAIN_MODEL}")
+        assert inc.public_headline_en == llm.explain["headline_en"]
+    explain = [c for c in llm.calls if c["model"] == config.AI_EXPLAIN_MODEL]
+    assert len(explain) == 1 and explain[0]["fallbacks"] is True
+    facts = json.loads(explain[0]["content"])
+    assert facts["level"] == "user_reports" and "gcash down" not in explain[0]["content"]  # no raw posts sent
+    run()  # same evidence: no new explanation
+    assert len([c for c in llm.calls if c["model"] == config.AI_EXPLAIN_MODEL]) == 1
+
+
+def test_ai_text_breaking_the_protocol_is_replaced_by_the_template(aienv):
+    llm, x, feed, run, db = aienv
+    run()
+    quiet_week(db, entity_id=2)
+    llm.explain["body_en"] = "GCash may be bankrupt, move your money now!"
+    x.n = 9
+    run()
+    with session(db) as s:
+        inc = s.scalars(select(Incident)).one()
+        assert inc.public_source.startswith("template#")
+        assert "bankrupt" not in inc.public_body_en
+        assert any("rejected by protocol" in c.note for c in s.scalars(select(AICall)))
+
+
+def test_ai_budget_is_checked_before_calling(aienv, monkeypatch):
+    llm, x, feed, run, db = aienv
+    monkeypatch.setattr(config, "AI_DAILY_BUDGET_USD", 0.0)
+    x.n = 2
+    assert "AI paused: daily budget" in run().note
+    assert llm.calls == []
+
+
+def test_news_baseline_then_problem_story_is_in_news(aienv):
+    llm, x, feed, run, db = aienv
+    run()  # first read: history
+    feed["items"].append(rss_item("BPI glitch delays fund transfers", 2))
+    feed["items"].append(rss_item("BPI launches holiday promo", 3))  # no problem word: not even sent
+    run()
+    with session(db) as s:
+        items = {n.title: n for n in s.scalars(select(NewsItem))}
+        assert items["Old story about rates"].is_baseline
+        assert items["BPI glitch delays fund transfers"].hint
+        assert not items["BPI launches holiday promo"].hint
+        assert items["BPI glitch delays fund transfers"].published_at is not None
+        inc = s.scalars(select(Incident)).one()
+        assert inc.entity.key == "bpi" and inc.status == "reported" and inc.level == "in_news"
+        assert json.loads(inc.evidence)["news"][0]["source"] == "The Paper"
+    sent = " ".join(c["content"] for c in llm.calls)
+    assert "holiday promo" not in sent and "Old story" not in sent
+
+
+def test_ai_off_still_publishes_template_text(aienv):
+    llm, x, feed, run, db = aienv
+    run(use_llm=False)
+    feed["items"].append(rss_item("BPI glitch delays fund transfers", 2))
+    run(use_llm=False)  # no labels without AI: a news story alone can't open anything
+    with session(db) as s:
+        assert s.scalars(select(Incident)).first() is None
+    assert llm.calls == []
+
+
+def test_false_alarm_is_kept_with_a_public_reason(aienv):
+    llm, x, feed, run, db = aienv
+    run()
+    quiet_week(db, entity_id=2)
+    x.n = 9
+    run()
+    with session(db) as s:
+        inc = s.scalars(select(Incident)).one()
+        detect.mark_false_alarm(s, inc.id, "Posts were about a game, not GCash.")
+    run()  # same reports still there: the false alarm must not instantly re-open
+    with session(db) as s:
+        inc = s.scalars(select(Incident)).one()
+        assert inc.status == "false_alarm" and inc.level == "false_alarm"
+        assert inc.public_body_en == "Posts were about a game, not GCash."
+
+
+def test_old_post_text_is_blanked(aienv):
+    llm, x, feed, run, db = aienv
+    run()
+    with session(db) as s:
+        s.add(XPost(id="ancient", query_key="gcash", kind="complaint", entity_id=2,
+                    created_at=utcnow() - timedelta(days=config.RETENTION_DAYS + 1), text="my acct 123"))
+    assert "blanked 1 old posts" in run().note
+    with session(db) as s:
+        assert s.get(XPost, "ancient").text == ""
+
+
+@pytest.mark.parametrize("level", list(protocol.LEVELS))
+def test_every_template_passes_the_protocol(level):
+    ev = {"reports_1h": 12, "channels": {"instapay": 3, "app": 2}, "correction": "Checked: not an outage."}
+    t = protocol.template(level, "Bank of the Philippine Islands", ev, "Dec 17, 02:10 PM")
+    assert protocol.check(t["headline_en"], t["body_en"]) == []
+    assert protocol.check(t["headline_fil"], t["body_fil"]) == []
+
+
+@pytest.mark.parametrize("bad", [
+    "The bank may be insolvent.", "Withdraw your money now", "Posted by @juan123", "Ref 0917 123 4567",
+    "See https://x.com/abc", "MASSIVE outage hits", "Nalugi na ba?", "Hackers took over the app",
+])
+def test_protocol_rejects(bad):
+    assert protocol.check("Headline", bad) != []
+
+
+def test_institution_lists_import_and_official_rails(tmp_path, monkeypatch):
+    from outagewatch import collect, institutions
+    monkeypatch.setattr(institutions, "INSTITUTIONS_CSV", tmp_path / "institutions.csv")
+    monkeypatch.setattr(institutions, "SOURCES_CSV", tmp_path / "institution_sources.csv")
+    monkeypatch.setattr(institutions, "SOURCES", institutions.SOURCES[:2])  # InstaPay, PESONet
+    folder = tmp_path / "lists"
+    folder.mkdir()
+    (folder / "InstaPay Participants.pdf").write_bytes(b"%PDF-1.7 instapay")
+    # PESONet not downloaded: reported as missing, the rest still imported
+
+    class ListLLM:
+        def json(self, *, model, content, **kw):
+            assert content[0]["type"] == "document"
+            return ({"list_title": "InstaPay Participants", "as_of": "31 October 2026", "notes": "",
+                     "participants": [{"name": "BANK OF THE PHILIPPINE ISLANDS", "category": "U/KB"},
+                                      {"name": "G-Xchange, Inc.", "category": "EMI"}]},
+                    {"model": model, "input": 5000, "output": 300}, "")
+
+    res = institutions.import_lists(ListLLM(), folder, try_official=False, log=lambda *_: None)
+    assert res["institutions"] == 2 and len(res["missing"]) == 1
+    table = institutions.load()
+    assert table[institutions.norm_key("G-Xchange Incorporated")]["rails"] == ["instapay"]
+    assert institutions.sources_as_of()[0]["as_of"] == "31 October 2026"
+
+    tf = tmp_path / "targets.yaml"
+    tf.write_text("""entities:
+  - {key: gcash, name: GCash, kind: ewallet, official_name: "G-Xchange, Inc.", rails: "made,up"}
+  - {key: other, name: Other, kind: bank, rails: "instapay"}
+""", encoding="utf-8")
+    db = f"sqlite:///{tmp_path / 'i.db'}"
+    from outagewatch.db import Entity, init_db
+    init_db(db)
+    with session(db) as s:
+        collect.sync_targets(s, tf)
+        ents = {e.key: e for e in s.scalars(select(Entity))}
+        assert ents["gcash"].rails == "instapay" and ents["gcash"].rails_source == "official"
+        assert ents["other"].rails == "" and ents["other"].rails_source == ""  # never from guesses

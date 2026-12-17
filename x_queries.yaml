@@ -25,7 +25,7 @@ official:
 
 queries:
   - key: rails
-    entity: null  # rail-wide, not one institution
+    entity: rails  # rail-wide: the `rails` entity in targets.yaml
     enabled: true
     query: (instapay OR pesonet OR "qr ph") {FAIL} {NOISE}
     tested: ""

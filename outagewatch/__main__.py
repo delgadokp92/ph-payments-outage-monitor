@@ -1,4 +1,4 @@
-"""CLI: python -m outagewatch {collect|sync-targets|init-db|probe URL}"""
+"""CLI: python -m outagewatch <command>. Run with -h for the list."""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,7 @@ import logging
 import sys
 import time
 
-from . import uptime
+from . import config, uptime
 from .collect import run_once, sync_targets
 from .db import init_db, session
 from .fetch import Fetcher
@@ -23,6 +23,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("x-plan", help="print X queries and worst-case cost; never calls X")
     xr = sub.add_parser("x-resume", help="un-suspend an X query after tightening it")
     xr.add_argument("key")
+    ii = sub.add_parser("institutions-import", help="read the BSP participant-list PDFs with Claude -> institutions.csv")
+    ii.add_argument("--dir", default=None, help="folder with the downloaded PDFs (default data/bsp_lists)")
+    sub.add_parser("institutions-match", help="suggest official_name values for targets.yaml entities")
+    fa = sub.add_parser("false-alarm", help="mark an incident as a false alarm, with a public reason")
+    fa.add_argument("incident_id", type=int)
+    fa.add_argument("reason")
+    sub.add_parser("ai-status", help="AI settings and spend so far; never calls Claude")
     pr = sub.add_parser("probe", help="check one URL and print the state (no DB)")
     pr.add_argument("url")
     a = p.parse_args(argv)
@@ -55,6 +62,53 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 st.suspended, st.suspended_reason = False, ""
                 print(f"{a.key} resumed")
+    elif a.cmd == "institutions-import":
+        from . import ai, institutions
+        if not config.AI_KEY_SET:
+            print("Set ANTHROPIC_API_KEY (in .env) first: Claude reads the PDFs.")
+            return 1
+        print("Reading the BSP participant lists:")
+        res = institutions.import_lists(ai.ClaudeLLM(), a.dir)
+        print(f"{res['institutions']} institutions -> {institutions.INSTITUTIONS_CSV.name}")
+        if res["missing"]:
+            print("Missing (download from the official link, keep the file name):")
+            for label, url, where in res["missing"]:
+                print(f"  {label}: {url}\n    -> {where}")
+        print("Next: python -m outagewatch institutions-match")
+    elif a.cmd == "institutions-match":
+        import yaml
+        from . import institutions
+        table = institutions.load()
+        if not table:
+            print("No institutions.csv yet: run institutions-import first.")
+            return 1
+        for e in (yaml.safe_load(config.TARGETS_FILE.read_text(encoding="utf-8")) or {}).get("entities", []):
+            cur = e.get("official_name", "")
+            ok = institutions.norm_key(cur) in table if cur else False
+            if ok:
+                print(f"{e['key']:<14} OK   {cur}")
+            else:
+                sugg = institutions.suggest(cur or e["name"], table) or institutions.suggest(
+                    (e.get("aliases") or [e["name"]])[0], table)
+                print(f"{e['key']:<14} {'BAD ' if cur else 'none'} suggestions: {sugg or '-'}")
+    elif a.cmd == "false-alarm":
+        from . import ai, detect
+        init_db()
+        with session() as s:
+            inc = detect.mark_false_alarm(s, a.incident_id, a.reason)
+            ai.refresh_public_text(s, None)
+            print(f"incident {inc.id} marked as a false alarm")
+    elif a.cmd == "ai-status":
+        from . import ai
+        from .db import utcnow
+        from .xsearch import budget_windows
+        init_db()
+        day0, month0 = budget_windows(utcnow())
+        with session() as s:
+            print(f"AI: {'ON' if ai.enabled() else 'off'} (mode {config.AI_MODE}, key set: {config.AI_KEY_SET})")
+            print(f"models: label {config.AI_LABEL_MODEL}, explain {config.AI_EXPLAIN_MODEL}, import {config.AI_IMPORT_MODEL}")
+            print(f"spent today ${ai.spent(s, day0):.3f} of ${config.AI_DAILY_BUDGET_USD:.2f}; "
+                  f"this month ${ai.spent(s, month0):.3f} of ${config.AI_MONTHLY_BUDGET_USD:.2f}")
     elif a.cmd == "collect":
         _collect()
     elif a.cmd == "loop":

@@ -5,9 +5,13 @@ name: collect
 # after 60 days without repo activity, so the dashboard warns when the last run is stale.
 #
 # Repository settings -> Secrets and variables -> Actions:
-#   Secrets:   OW_DATABASE_URL (Postgres), OW_X_BEARER_TOKEN (optional)
+#   Secrets:   OW_DATABASE_URL (Postgres), OW_X_BEARER_TOKEN (optional), ANTHROPIC_API_KEY (optional: AI step)
 #   Variables: OW_X_MODE = live to turn X on (default off); optional OW_X_DAILY_BUDGET_USD,
 #              OW_X_MONTHLY_BUDGET_USD to change the pilot limits ($1/day, $10/month).
+#              AI runs when ANTHROPIC_API_KEY is set; OW_AI_MODE = off turns it off. Optional
+#              OW_AI_DAILY_BUDGET_USD / OW_AI_MONTHLY_BUDGET_USD (defaults $0.50/day, $10/month).
+# Runs are started every 15 min by an external timer (cron-job.org -> workflow_dispatch); the
+# schedule below is only a backup, because GitHub's own cron is unreliable for this repo.
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -51,10 +55,13 @@ jobs:
           MODE_VAR: ${{ vars.OW_X_MODE }}
           HAS_MODE_SECRET: ${{ secrets.OW_X_MODE != '' }}
           HAS_TOKEN: ${{ secrets.OW_X_BEARER_TOKEN != '' }}
+          HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          AI_MODE_VAR: ${{ vars.OW_AI_MODE }}
         run: |
           echo "OW_X_MODE repository variable: '${MODE_VAR:-<not visible>}'"
           echo "OW_X_MODE saved as a secret instead: $HAS_MODE_SECRET"
           echo "OW_X_BEARER_TOKEN secret present: $HAS_TOKEN"
+          echo "ANTHROPIC_API_KEY secret present: $HAS_AI_KEY (AI mode variable: '${AI_MODE_VAR:-live (default)}')"
       - if: steps.guard.outputs.ready == 'true'
         run: python -m outagewatch collect
         env:
@@ -64,3 +71,7 @@ jobs:
           OW_X_BEARER_TOKEN: ${{ secrets.OW_X_BEARER_TOKEN }}
           OW_X_DAILY_BUDGET_USD: ${{ vars.OW_X_DAILY_BUDGET_USD || '1.00' }}
           OW_X_MONTHLY_BUDGET_USD: ${{ vars.OW_X_MONTHLY_BUDGET_USD || '10.00' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OW_AI_MODE: ${{ vars.OW_AI_MODE || secrets.OW_AI_MODE || 'live' }}
+          OW_AI_DAILY_BUDGET_USD: ${{ vars.OW_AI_DAILY_BUDGET_USD || '0.50' }}
+          OW_AI_MONTHLY_BUDGET_USD: ${{ vars.OW_AI_MONTHLY_BUDGET_USD || '10.00' }}

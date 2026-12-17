@@ -1,32 +1,43 @@
-"""Turn checks and advisories into incidents.
+"""Turn checks, advisories, news and social-media reports into incidents.
 
-Rules, per entity:
-- suspected: one of its uptime targets has been "down" for DOWN_CONSECUTIVE checks in a row.
-- confirmed: suspected AND a new outage-related advisory from the same entity within ADVISORY_WINDOW_H.
-- reported: an unplanned outage advisory, but our checks see nothing wrong (the problem may be in the
-  app or a payment rail, which a website check cannot see). It expires after ADVISORY_WINDOW_H.
-- suspected also: a spike in X complaints (>= X_SPIKE_MIN in the last hour and >= X_SPIKE_RATIO x the
-  usual hourly rate over the past 7 days). Complaints alone never make "confirmed".
-- confirmed also: a complaint spike plus either the website down or an unplanned advisory
-  (two independent signals).
-- resolved: no uptime target has been "down" in its last UP_CONSECUTIVE checks.
+Rules, per entity. Fixed and auditable on purpose: the AI only labels items (ai.py), it never opens or
+closes an alert.
+- Problem reports: complaint posts on X. When the AI has labelled a post, it counts only if the label is
+  "service_problem", and it counts for the institution the AI named (rail-wide posts count for the
+  `rails` entity). Posts the AI hasn't labelled yet count for their search's institution, as before.
+- spike: >= X_SPIKE_MIN reports in the last hour and >= X_SPIKE_RATIO x the usual hourly rate (7 days).
+- suspected: an uptime target "down" DOWN_CONSECUTIVE times in a row, or a spike on its own.
+- reported: an unplanned outage advisory (website or official X account), or a news story the AI labelled
+  as a service problem, while our checks see nothing wrong. Expires after ADVISORY_WINDOW_H.
+- confirmed: two independent signals: down + (advisory or news or spike), or (advisory or news) + spike.
+- resolved: no uptime target "down" in its last UP_CONSECUTIVE checks and no other signal left.
+- false_alarm: set by hand (`python -m outagewatch false-alarm`), with a public reason.
 "blocked", "error" and "skipped" checks never open or close anything.
 If most targets fail in the same run, the problem is probably our own connection (Run.self_suspect),
 and that run is ignored.
+
+Each open incident also gets a public `level` (protocol.LEVELS) and its `evidence` as JSON, which ai.py
+turns into the public text.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+from collections import Counter, defaultdict
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from . import config
-from .db import Advisory, Check, Entity, Incident, Run, Target, XPost, utcnow
+from .db import AILabel, Advisory, Check, Entity, Incident, NewsItem, NewsSource, Run, XPost, utcnow
 from .uptime import FAILING
 
 OPEN = ("suspected", "confirmed", "reported")
+CLOSED = ("resolved", "false_alarm")
 RANK = {"reported": 0, "suspected": 1, "confirmed": 2}
+# advisories.CHANNELS names -> ai.CHANNELS names
+_ADV_CHANNEL = {"online banking": "online_banking", "bills pay": "bills", "qrph": "qrph"}
 
 
 def recent_checks(s: Session, target_id: int, n: int) -> list[Check]:
@@ -46,19 +57,76 @@ def mark_self_suspect(run: Run, states: list[str]) -> None:
         run.note = f"{down}/{len(judged)} targets failed at once: probably the monitor's own network"
 
 
-def complaint_spike(s: Session, entity_id: int | None, now) -> int:
-    """Complaints in the last hour if that is a spike, else 0. entity_id None = rail-wide query."""
-    cond = XPost.entity_id.is_(None) if entity_id is None else XPost.entity_id == entity_id
-    base = select(func.count()).select_from(XPost).where(cond, XPost.kind == "complaint")
-    last_hour = s.scalar(base.where(XPost.created_at >= now - timedelta(hours=1)))
+def problem_reports(s: Session, now, days: int = 7) -> dict:
+    """entity_id -> [(created_at, channels csv, symptoms csv)] for complaint posts that count (see top)."""
+    since = now - timedelta(hours=1, days=days)
+    rows = s.execute(
+        select(XPost.entity_id, XPost.created_at, AILabel.category, AILabel.entity_key, AILabel.channels,
+               AILabel.symptoms)
+        .outerjoin(AILabel, and_(AILabel.item_kind == "x", AILabel.item_id == XPost.id))
+        .where(XPost.kind == "complaint", XPost.created_at >= since)
+    ).all()
+    keys = {e.key: e.id for e in s.scalars(select(Entity))}
+    out: dict = defaultdict(list)
+    for ent_id, created, category, ent_key, channels, symptoms in rows:
+        if category is not None:
+            if category != "service_problem":
+                continue
+            ent_id = keys.get(ent_key or "", ent_id)
+        out[ent_id].append((created, channels or "", symptoms or ""))
+    return out
+
+
+def complaint_spike(s: Session, entity_id: int | None, now, reports: dict | None = None) -> int:
+    """Reports in the last hour if that is a spike, else 0."""
+    times = sorted(t for t, _, _ in (reports if reports is not None else problem_reports(s, now)).get(entity_id, []))
+    last_hour = sum(1 for t in times if t >= now - timedelta(hours=1))
     if last_hour < config.X_SPIKE_MIN:
         return 0
-    first = s.scalar(select(func.min(XPost.created_at)).where(cond, XPost.kind == "complaint"))
+    first = times[0]
     hours = max(1.0, min(24 * 7, ((now - timedelta(hours=1)) - first).total_seconds() / 3600))
-    prior = s.scalar(base.where(XPost.created_at >= now - timedelta(hours=1 + hours),
-                                XPost.created_at < now - timedelta(hours=1)))
-    usual = prior / hours
-    return last_hour if last_hour >= config.X_SPIKE_RATIO * usual else 0
+    prior = sum(1 for t in times if now - timedelta(hours=1 + hours) <= t < now - timedelta(hours=1))
+    return last_hour if last_hour >= config.X_SPIKE_RATIO * (prior / hours) else 0
+
+
+def _news_for(s: Session, ent: Entity, since) -> list[dict]:
+    rows = s.execute(
+        select(NewsItem, NewsSource.name)
+        .join(AILabel, and_(AILabel.item_kind == "news", AILabel.item_id == func_str(NewsItem.id)))
+        .join(NewsSource, NewsSource.key == NewsItem.source_key)
+        .where(AILabel.category == "service_problem", AILabel.entity_key == ent.key,
+               NewsItem.is_baseline.is_(False), NewsItem.found_at >= since)
+        .order_by(NewsItem.found_at.desc())
+    ).all()
+    return [{"title": n.title, "url": n.url, "source": src, "found_at": n.found_at.isoformat()} for n, src in rows]
+
+
+def func_str(col):
+    from sqlalchemy import String, cast
+    return cast(col, String)
+
+
+def _x_search_urls(s: Session) -> dict[str, str]:
+    try:
+        from . import xsearch
+        return {q.entity_key: xsearch.web_search_url(q.text) for q in xsearch.load_queries(s)
+                if q.kind == "complaint" and q.entity_key}
+    except Exception:  # no x_queries.yaml (tests) or a bad file: links are optional
+        return {}
+
+
+def level_for(down: list, unplanned: list, planned: list, news: list, spike: int) -> str:
+    if unplanned:
+        return "confirmed_official"
+    if news:
+        return "in_news"
+    if spike:
+        return "user_reports"
+    if planned and not down:
+        return "maintenance"
+    if down:
+        return "maintenance" if planned else "site_unreachable"
+    return "maintenance" if planned else "user_reports"
 
 
 def update_incidents(s: Session, run: Run) -> None:
@@ -67,6 +135,8 @@ def update_incidents(s: Session, run: Run) -> None:
     now = utcnow()
     window = now - timedelta(hours=config.ADVISORY_WINDOW_H)
     n = max(config.DOWN_CONSECUTIVE, config.UP_CONSECUTIVE)
+    reports = problem_reports(s, now)
+    searches = _x_search_urls(s)
 
     for ent in s.scalars(select(Entity).where(Entity.active.is_(True))):
         targets = [t for t in ent.targets if t.active and t.kind == "uptime"]
@@ -86,42 +156,86 @@ def update_incidents(s: Session, run: Run) -> None:
             ).order_by(Advisory.found_at.desc())
         ))
         unplanned = [a for a in advs if not a.planned]
+        planned = [a for a in advs if a.planned]
+        news = _news_for(s, ent, window)
         inc = s.scalars(
             select(Incident).where(Incident.entity_id == ent.id, Incident.status.in_(OPEN))
             .order_by(Incident.opened_at.desc())
         ).first()
 
-        spike = complaint_spike(s, ent.id, now)
-        spike_note = f"{spike} complaints on X in the last hour (well above usual)"
-        if spike:
-            from .xsearch import themes
-            texts = list(s.scalars(select(XPost.text).where(
-                XPost.entity_id == ent.id, XPost.kind == "complaint",
-                XPost.created_at >= now - timedelta(hours=1))))
-            about = themes(texts)
-            if about:
-                spike_note += ", mostly about: " + ", ".join(f"{k} ({n})" for k, n in about)
+        spike = complaint_spike(s, ent.id, now, reports)
+        mine = reports.get(ent.id, [])
+        day = [r for r in mine if r[0] >= now - timedelta(hours=24)]
+        spike_note = f"{spike} problem reports on X in the last hour (well above usual)"
+        news_note = f'News: "{news[0]["title"]}" ({news[0]["source"]})' if news else ""
         if down_notes:
-            status = "confirmed" if (advs or spike) else "suspected"
+            status = "confirmed" if (advs or news or spike) else "suspected"
             summary = "Not reachable from the monitor - " + "; ".join(down_notes)
             if advs:
                 summary += f' | Advisory: "{advs[0].title}"'
+            if news:
+                summary += " | " + news_note
             if spike:
                 summary += " | " + spike_note
-        elif unplanned and not any_recent_down:
-            status = "confirmed" if spike else "reported"  # their advisory + customers' complaints
-            summary = f'Advisory: "{unplanned[0].title}"' + (f" | {spike_note}" if spike else "")
+        elif (unplanned or news) and not any_recent_down:
+            status = "confirmed" if spike else "reported"
+            parts = ([f'Advisory: "{unplanned[0].title}"'] if unplanned else []) + ([news_note] if news else [])
+            summary = " | ".join(parts + ([spike_note] if spike else []))
         elif spike and not any_recent_down:
             status, summary = "suspected", spike_note
         else:
             status = None
 
+        if status and inc is None and not (down_notes or unplanned or news):
+            # Reports alone right after a false alarm for this institution: same signal we already judged
+            # wrong. Stay quiet for FALSE_ALARM_QUIET_H unless a stronger signal appears.
+            fa = s.scalars(select(Incident).where(
+                Incident.entity_id == ent.id, Incident.status == "false_alarm",
+                Incident.closed_at >= now - timedelta(hours=config.FALSE_ALARM_QUIET_H))).first()
+            if fa is not None:
+                status = None
         if status:
+            level = level_for(down_notes, unplanned, planned, news, spike)
+            channels = Counter(c for _, ch, _ in day for c in ch.split(",") if c)
+            for a in advs:
+                channels.update(_ADV_CHANNEL.get(c, c) for c in (a.channels or "").split(",") if c)
+            ev = {
+                "down": down_notes,
+                "advisories": [{"title": a.title, "url": a.url, "planned": a.planned,
+                                "via": "official X account" if a.target_id is None else "official website"}
+                               for a in advs[:5]],
+                "news": news[:5],
+                "reports_1h": sum(1 for r in mine if r[0] >= now - timedelta(hours=1)),
+                "reports_24h": len(day),
+                "spike": bool(spike),
+                "channels": dict(channels.most_common(5)),
+                "symptoms": dict(Counter(x for _, _, sy in day for x in sy.split(",") if x).most_common(5)),
+                "x_search": searches.get(ent.key, ""),
+            }
+            key = json.dumps({"status": status, "level": level, "down": down_notes,
+                              "adv": [a["url"] for a in ev["advisories"]], "news": [x["url"] for x in news[:5]],
+                              "reports": ev["reports_1h"] // 5}, sort_keys=True)
             if inc is None:
-                s.add(Incident(entity_id=ent.id, status=status, opened_at=now, updated_at=now, summary=summary))
-            else:
-                if RANK[status] >= RANK.get(inc.status, 0):
-                    inc.status = status
-                inc.summary, inc.updated_at = summary, now
+                inc = Incident(entity_id=ent.id, status=status, opened_at=now, updated_at=now, summary=summary)
+                s.add(inc)
+            elif RANK[status] >= RANK.get(inc.status, 0):
+                inc.status = status
+            inc.summary, inc.updated_at, inc.level = summary, now, level
+            inc.evidence = json.dumps(ev, default=str)
+            inc.evidence_hash = hashlib.sha256(key.encode()).hexdigest()
         elif inc is not None and not any_recent_down:
-            inc.status, inc.closed_at, inc.updated_at = "resolved", now, now
+            inc.status, inc.closed_at, inc.updated_at, inc.level = "resolved", now, now, "resolved"
+            inc.evidence_hash = hashlib.sha256(b"resolved").hexdigest()
+    s.flush()
+
+
+def mark_false_alarm(s: Session, incident_id: int, reason: str) -> Incident:
+    inc = s.get(Incident, incident_id)
+    if inc is None:
+        raise ValueError(f"no incident {incident_id}")
+    now = utcnow()
+    inc.status, inc.level, inc.correction = "false_alarm", "false_alarm", reason.strip()
+    inc.closed_at = inc.closed_at or now
+    inc.updated_at = now
+    inc.evidence_hash = hashlib.sha256(f"false_alarm:{reason}".encode()).hexdigest()
+    return inc

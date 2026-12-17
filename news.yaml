@@ -1,0 +1,20 @@
+# Philippine news RSS feeds. Polled every collector run with the same polite fetcher as everything else
+# (robots.txt obeyed, refusals respected). Headlines are pre-filtered by keywords (news.hint); only those
+# go to the AI, which decides whether a story is about a payment-service problem.
+# The first read of each feed is history (never alerts).
+#
+# Probed 2026-12-17 from a PH connection. Left out:
+#   newsinfo.inquirer.net/feed, bilyonaryo.com/feed: block automated readers (403)
+#   businessmirror.com.ph/feed, news.google.com/rss: robots.txt disallows
+#   pna.gov.ph, news.abs-cbn.com, sunstar.com.ph: no feed at the tried address (404)
+feeds:
+  - {key: inquirer_business, name: Inquirer Business, url: "https://business.inquirer.net/feed"}
+  - {key: rappler, name: Rappler, url: "https://www.rappler.com/feed/"}
+  - {key: rappler_business, name: Rappler Business, url: "https://www.rappler.com/business/feed/"}
+  - {key: gma_news, name: GMA News, url: "https://data.gmanetwork.com/gno/rss/news/feed.xml"}
+  - {key: gma_money, name: GMA Money, url: "https://data.gmanetwork.com/gno/rss/money/feed.xml"}
+  - {key: philstar, name: Philstar, url: "https://www.philstar.com/rss/headlines"}
+  - {key: philstar_business, name: Philstar Business, url: "https://www.philstar.com/rss/business"}
+  - {key: businessworld, name: BusinessWorld, url: "https://www.bworldonline.com/feed/"}
+  - {key: mb_business, name: Manila Bulletin Business, url: "https://mb.com.ph/rss/business"}
+  - {key: manilatimes, name: The Manila Times, url: "https://www.manilatimes.net/news/feed/"}

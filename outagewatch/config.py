@@ -69,6 +69,7 @@ DOWN_CONSECUTIVE = _int("OW_DOWN_CONSECUTIVE", 2)  # failed checks in a row befo
 UP_CONSECUTIVE = _int("OW_UP_CONSECUTIVE", 2)  # good checks in a row before "resolved"
 ADVISORY_WINDOW_H = _int("OW_ADVISORY_WINDOW_H", 12)  # advisory this recent can confirm a suspicion
 SELF_FAIL_PCT = _int("OW_SELF_FAIL_PCT", 50)  # if more targets than this % fail at once, blame our network
+FALSE_ALARM_QUIET_H = _int("OW_FALSE_ALARM_QUIET_H", 6)  # after a false alarm, reports alone don't re-open
 NETWORK_MIN_ENTITIES = _int("OW_NETWORK_MIN_ENTITIES", 3)  # simultaneous suspects => possible rail-wide issue
 
 # --- X (Twitter) API. Off unless OW_X_MODE=live AND a token is set. Cost guards are deliberately tight
@@ -88,6 +89,32 @@ X_SUSPEND_CAPPED = _int("OW_X_SUSPEND_CAPPED", 6)  # suspend a query that hit th
 X_SUSPEND_WINDOW = _int("OW_X_SUSPEND_WINDOW", 8)  # ... of its last 8 calls: it's too broad
 X_SPIKE_MIN = _int("OW_X_SPIKE_MIN", 8)  # complaints in the last hour before it can be a spike
 X_SPIKE_RATIO = _float("OW_X_SPIKE_RATIO", 3.0)  # ... and at least this many times the usual hourly rate
+# --- News RSS (news.yaml): polled every collector run, politely, like everything else.
+NEWS_FILE = Path(os.environ.get("OW_NEWS_FILE", ROOT / "news.yaml"))
+
+# --- AI processing (ai.py). Runs when ANTHROPIC_API_KEY is set, unless OW_AI_MODE=off. It labels new posts
+# and news (raw rows stay untouched; labels go to ai_label) and writes public alert text that must pass
+# protocol.check. Budgets work like X's: checked before each call against our own ai_call ledger.
+AI_MODE = (os.environ.get("OW_AI_MODE") or "live").strip().strip("\"'").lower()  # live | off
+AI_KEY_SET = bool(os.environ.get("ANTHROPIC_API_KEY"))
+AI_LABEL_MODEL = os.environ.get("OW_AI_LABEL_MODEL", "claude-haiku-5-5")  # many short items: cheap model
+AI_EXPLAIN_MODEL = os.environ.get("OW_AI_EXPLAIN_MODEL", "claude-sonnet-5-5")  # few, public-facing texts
+AI_IMPORT_MODEL = os.environ.get("OW_AI_IMPORT_MODEL", "claude-sonnet-5-5")  # reading the BSP list PDFs
+AI_DAILY_BUDGET_USD = _float("OW_AI_DAILY_BUDGET_USD", 0.50)  # PH calendar day
+AI_MONTHLY_BUDGET_USD = _float("OW_AI_MONTHLY_BUDGET_USD", 10.00)
+AI_MAX_ITEMS_PER_RUN = _int("OW_AI_MAX_ITEMS_PER_RUN", 60)
+AI_BATCH = _int("OW_AI_BATCH", 25)
+AI_EXPLAIN_GAP_MIN = _int("OW_AI_EXPLAIN_GAP_MIN", 20)  # rewrite an alert's text at most this often
+# USD per million tokens (input, output), from Anthropic's price list (2026-11). Update if prices change.
+AI_PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5": (4.00, 20.00),
+}
+
+# Raw post text older than this is blanked (labels and counts stay). Data-minimisation; see the protocol.
+RETENTION_DAYS = _int("OW_RETENTION_DAYS", 30)
+
 # Operator-only: show matching posts' text on the dashboard. Set it only in your local .env, never on the
 # public deployment (posts by individual users are not shown publicly; see the X use-case description).
 SHOW_POSTS = os.environ.get("OW_SHOW_POSTS") == "1"

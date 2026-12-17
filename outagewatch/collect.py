@@ -1,4 +1,5 @@
-"""One collector run: sync targets, poll everything once, update incidents.
+"""One collector run: sync targets, poll websites and news feeds, search X, label new items with AI,
+update incidents, write the public alert text.
 
 Designed to be started by an external scheduler (GitHub Actions cron, Windows Task Scheduler)
 rather than staying resident, so it fits free hosting.
@@ -15,8 +16,12 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import advisories, config, detect, uptime, xsearch
-from .db import Advisory, Check, Entity, Run, Target, init_db, session, utcnow
+from datetime import timedelta
+
+from sqlalchemy import update
+
+from . import advisories, ai, config, detect, news, uptime, xsearch
+from .db import Advisory, Check, Entity, Run, Target, XPost, init_db, session, utcnow
 from .fetch import Fetcher
 
 log = logging.getLogger(__name__)
@@ -26,12 +31,21 @@ def sync_targets(s: Session, path: Path | None = None) -> None:
     """Make the DB match targets.yaml. Removed entries are deactivated, never deleted (history)."""
     data = yaml.safe_load(Path(path or config.TARGETS_FILE).read_text(encoding="utf-8")) or {}
     seen_entities, seen_targets = set(), set()
+    from . import institutions
+    official = institutions.load()  # BSP participant lists (institutions.csv); empty until imported
     for e in data.get("entities", []):
         ent = s.scalars(select(Entity).where(Entity.key == e["key"])).first()
         if ent is None:
             ent = Entity(key=e["key"])
             s.add(ent)
-        ent.name, ent.kind, ent.rails, ent.active = e["name"], e["kind"], e.get("rails", ""), True
+        ent.name, ent.kind, ent.active = e["name"], e["kind"], True
+        ent.aliases = ", ".join(e.get("aliases") or [])
+        ent.official_name = e.get("official_name", "")
+        # Rail participation is shown only from the official lists, never from targets.yaml guesses.
+        row = official.get(institutions.norm_key(ent.official_name)) if ent.official_name else None
+        ent.rails = ",".join(row["rails"]) if row else ""
+        ent.rails_source = "official" if row else ""
+        ent.category = row["category"] if row else ""
         handle = (e.get("x") or "").lstrip("@")
         if handle.lower() != (ent.x_handle or "").lower():
             ent.x_handle, ent.x_user_id = handle, ""  # handle changed: look the ID up again
@@ -112,7 +126,7 @@ def _fetch_all(fetcher: Fetcher, urls: list[str], workers: int = 16) -> list:
 
 
 def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_file: Path | None = None,
-             x_client=None) -> Run:
+             x_client=None, llm=None, news_file: Path | None = None) -> Run:
     init_db(db_url)
     own = fetcher is None
     fetcher = fetcher or Fetcher()
@@ -125,7 +139,10 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
             uptime_states = []
             targets = list(s.scalars(select(Target).where(Target.active.is_(True), Target.kind.in_(("uptime", "advisory"))).order_by(Target.kind.desc(), Target.id)))
             skip = {t.id for t in targets if t.ph_only and config.IN_CLOUD}  # not even fetched
-            fetched = iter(_fetch_all(fetcher, [t.url for t in targets if t.id not in skip]))
+            feeds = news.sync_feeds(s, news_file)
+            urls = [t.url for t in targets if t.id not in skip]
+            got = _fetch_all(fetcher, urls + [f.url for f in feeds])  # one polite pass over every host
+            fetched, feed_resps = iter(got[: len(urls)]), got[len(urls):]
             for tgt in targets:
                 if tgt.id in skip:
                     s.add(Check(target_id=tgt.id, run_id=run.id, ts=utcnow(), state="skipped",
@@ -144,15 +161,51 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
                 run.failures += state not in ("up", "slow")
             s.flush()
             detect.mark_self_suspect(run, uptime_states)
+            news_note = _poll_news(s, feeds, feed_resps)
             try:
                 x_note = xsearch.run(s, x_client)
             except Exception as e:  # X trouble must never stop uptime monitoring
                 log.exception("X pass failed")
                 x_note = f"X error: {type(e).__name__}"
-            run.note = "; ".join(n for n in (run.note, x_note) if n)
+            if llm is None and ai.enabled():
+                llm = ai.ClaudeLLM()
+            ai_note = _guarded("AI labels", lambda: ai.run(s, llm))
             detect.update_incidents(s, run)
+            text_note = _guarded("public text", lambda: ai.refresh_public_text(s, llm))
+            purged = _purge_old_text(s)
+            run.note = "; ".join(n for n in (run.note, news_note, x_note, ai_note, text_note, purged) if n)
             run.finished_at = utcnow()
             return run
     finally:
         if own:
             fetcher.close()
+
+
+def _guarded(what: str, fn) -> str:
+    """Optional steps (AI) must never stop uptime monitoring or detection."""
+    try:
+        return fn() or ""
+    except Exception as e:
+        log.exception("%s failed", what)
+        return f"{what} error: {type(e).__name__}"
+
+
+def _poll_news(s: Session, feeds: list, resps: list) -> str:
+    if not feeds:
+        return ""
+    rx = news.hint_regex(s)
+    new = ok = 0
+    for src, resp in zip(feeds, resps):
+        state, _ = uptime.classify(resp, "")
+        src.last_state, src.last_checked = state, utcnow()
+        if state in ("up", "slow"):
+            ok += 1
+            new += news.store(s, src, resp, rx)
+    return f"news: {ok}/{len(feeds)} feeds, {new} new headlines"
+
+
+def _purge_old_text(s: Session) -> str:
+    """Data minimisation (protocol section 7): blank raw post text after RETENTION_DAYS."""
+    cutoff = utcnow() - timedelta(days=config.RETENTION_DAYS)
+    n = s.execute(update(XPost).where(XPost.created_at < cutoff, XPost.text != "").values(text="")).rowcount
+    return f"blanked {n} old posts" if n else ""
