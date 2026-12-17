@@ -74,12 +74,14 @@ queries:
   - key: pnb
     entity: pnb
     enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
-    query: ("pnb digital" OR "pnb app" OR "pnb philippines") {FAIL} {NOISE} -india  # Punjab National Bank
+    # v2 (2026-12-17): loosened by the owner; v1's exact phrases are rarely typed. Claude's labels screen the rest.
+    query: pnb (app OR online OR atm OR transfer OR instapay OR digital) {FAIL} {NOISE} -india -punjab
     tested: ""
   - key: securitybank
     entity: securitybank
     enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
-    query: ("security bank app" OR "security bank online" OR securitybank) {FAIL} {NOISE}
+    # v2 (2026-12-17): loosened by the owner; v1's exact phrases are rarely typed. Claude's labels screen the rest.
+    query: (securitybank OR "security bank") {FAIL} {NOISE}
     tested: ""
   - key: rcbc
     entity: rcbc
@@ -94,7 +96,8 @@ queries:
   - key: eastwest
     entity: eastwest
     enabled: true  # owner switched on 2026-12-17 (coverage); review volume in admin
-    query: ("eastwest bank" OR "eastwest app" OR @eastwestbanker) {FAIL} {NOISE}
+    # v2 (2026-12-17): loosened by the owner; v1's exact phrases are rarely typed. Claude's labels screen the rest.
+    query: (eastwest OR @eastwestbanker) {FAIL} {NOISE}
     tested: ""
   - key: gotyme
     entity: gotyme

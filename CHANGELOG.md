@@ -7,6 +7,13 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.2.5 (2026-12-17)
+
+- The PNB, Security Bank and EastWest X searches are looser, in the same way as BDO and UnionBank. Claude's labels screen out unrelated posts.
+  - PNB: "pnb" plus a banking word, without India or Punjab.
+  - Security Bank: "securitybank" or "security bank".
+  - EastWest: "eastwest" or its official account.
+
 ## 2.2.4 (2026-12-17)
 
 - The BDO and UnionBank X searches are looser. The old exact phrases found no posts in 24 hours; the owner checked on x.com how people actually write about them.
