@@ -728,8 +728,11 @@ def admin():
 head = st.container(horizontal=True, vertical_alignment="center")
 with head:
     st.markdown("📡 **PH Payments Outage Monitor**", width="stretch")
-    lang_choice = st.segmented_control("Language", ["EN", "FIL"], default=(
-        "FIL" if st.query_params.get("lang") == "fil" else "EN"), label_visibility="collapsed", width="content")
+    # English by default. Filipino only when picked here or linked with ?lang=fil. Clicking the selected
+    # option again (which clears it) stays English.
+    lang_choice = st.segmented_control("Language", ["EN", "FIL"], key="lang_choice",
+                                       default="FIL" if st.query_params.get("lang") == "fil" else "EN",
+                                       label_visibility="collapsed", width="content")
 lang = "fil" if lang_choice == "FIL" else "en"
 st.title(t("title", lang))
 st.caption(t("subtitle", lang) + " " + t("unofficial", lang))

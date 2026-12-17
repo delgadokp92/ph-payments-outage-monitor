@@ -7,6 +7,10 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.1.3 (2026-12-17)
+
+- The page opens in English. Filipino appears only when chosen with the toggle or linked with `?lang=fil`.
+
 ## 2.1.2 (2026-12-17)
 
 **Fix: robots.txt wildcards are now obeyed**
