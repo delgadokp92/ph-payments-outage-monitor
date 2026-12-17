@@ -191,3 +191,29 @@ def test_plan_never_calls_x(xenv):
     assert "(from:gcashofficial OR from:talktobpi) -is:retweet -is:reply" in text
     assert "[off] bpi" in text and "Worst case" in text
     assert fake.requests == []
+
+
+def test_query_that_never_matched_looks_back_to_its_last_run(xenv, monkeypatch):
+    """Regression: a query with no since_id kept searching only the last 15 min, so with runs hours
+    apart it covered ~5% of the time (2026-12-17)."""
+    fake, run, db, _ = xenv
+    monkeypatch.setattr(config, "X_EVERY_MIN", 15)
+    run()  # first ever request: one interval back, nothing found -> no since_id
+    first = fake.search_requests("gcash")[0].url.params["start_time"]
+    with session(db) as s:  # pretend the next run happens 5 hours later (every query last ran then)
+        for st in s.scalars(select(XQuery)):
+            st.last_run = utcnow() - timedelta(hours=5)
+    run()
+    second = fake.search_requests("gcash")[1].url.params
+    assert "since_id" not in second
+    from datetime import datetime
+    started = datetime.strptime(second["start_time"], "%Y-%m-%dT%H:%M:%SZ")
+    assert utcnow() - started > timedelta(hours=4, minutes=50)  # covers the whole gap
+    assert second["start_time"] < first
+
+    with session(db) as s:  # gaps longer than MAX_LOOKBACK are capped
+        for st in s.scalars(select(XQuery)):
+            st.last_run = utcnow() - timedelta(days=3)
+    run()
+    started = datetime.strptime(fake.search_requests("gcash")[2].url.params["start_time"], "%Y-%m-%dT%H:%M:%SZ")
+    assert utcnow() - started <= xsearch.MAX_LOOKBACK + timedelta(minutes=1)

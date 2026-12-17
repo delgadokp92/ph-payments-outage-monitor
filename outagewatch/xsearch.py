@@ -6,7 +6,8 @@ Guards, in the order they apply:
 - before each request, its worst case (max_results x price + per-request price) must fit in what is left
   of the daily and monthly budget (PH calendar day and month), using our own ledger (x_call)
 - one page per query per pass (no pagination), max_results 10 by default
-- no backfill: a query's first request starts from "now minus one interval", then since_id
+- no backfill: a query's first request starts from "now minus one interval"; after that since_id, or
+  (if it has never matched a post) the time it last ran, at most MAX_LOOKBACK ago
 - no expansions or user fields (user objects are billed separately)
 - a query that hits the cap in most of its recent calls is suspended as too broad
 - any HTTP error (401/402/403/429/5xx) stops X for this pass; never retried
@@ -32,6 +33,7 @@ SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
 USERS_URL = "https://api.x.com/2/users/by"
 MAX_QUERY_LEN = 512  # X's limit for recent search on self-serve access; check the console if it changes
 PHT = timedelta(hours=8)
+MAX_LOOKBACK = timedelta(hours=24)  # X recent search allows 7 days; we never look back further than this
 
 # What complaints are about, counted across posts (aggregate context, never individual posts).
 THEMES = {
@@ -182,8 +184,13 @@ def run(s: Session, client: httpx.Client | None = None, path: Path | None = None
                       "tweet.fields": "created_at,author_id,lang"}
             if st.since_id:
                 params["since_id"] = st.since_id
-            else:  # no backfill: only from one interval ago
-                params["start_time"] = (now - timedelta(minutes=config.X_EVERY_MIN)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            else:
+                # No post seen yet, so no since_id. Cover the time since THIS query last ran (runs can be
+                # hours apart); only a query's very first request is limited to one interval (no backfill).
+                # Capped at MAX_LOOKBACK; cost stays bounded by max_results and the budgets.
+                since = st.last_run or (now - timedelta(minutes=max(config.X_EVERY_MIN, 1)))
+                since = max(since, now - MAX_LOOKBACK)
+                params["start_time"] = since.strftime("%Y-%m-%dT%H:%M:%SZ")
             try:
                 r = client.get(SEARCH_URL, params=params,
                                headers={"Authorization": f"Bearer {config.X_BEARER_TOKEN}"})
