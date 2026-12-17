@@ -29,7 +29,13 @@ media and data privacy.
 
 **Links and contact**
 - Each alert has its own link (`?alert=<id>`), for sharing and citing.
-- About now has a contact and corrections line, how to cite, and a link to the information protocol.
+- About now has how to cite, a link to the information protocol, and corrections through GitHub Issues. Communication is one-way, with no contact address.
+- Active alerts are grouped by source:
+  - official notices and news
+  - emerging from posts on X (not confirmed)
+  - our website checks
+- "What people report" also shows a payment system (InstaPay, PESONet, QR Ph), counted only when posts name it.
+- The Filipino version says it's under construction: AI-translated, not yet checked line by line.
 
 **Privacy**
 - A privacy notice in About.

@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 try:  # Streamlit Cloud secrets -> env, before outagewatch.config is imported
-    for k in ("OW_DATABASE_URL", "OW_ADMIN_PASSWORD", "OW_VIEWER_PASSWORD", "OW_CONTACT_EMAIL"):
+    for k in ("OW_DATABASE_URL", "OW_ADMIN_PASSWORD", "OW_VIEWER_PASSWORD"):
         if k in st.secrets and not os.environ.get(k):
             os.environ[k] = st.secrets[k]
 except Exception:  # no secrets.toml locally
@@ -134,6 +134,10 @@ T = {  # UI text, English / Filipino
     "pick_ph": ("Type a name: BPI, GCash, Maya, BDO ...", "I-type ang pangalan: BPI, GCash, Maya, BDO ..."),
     "news_btn": ("Read the news story", "Basahin ang balita"),
     "link": ("Link to this alert", "Link sa alertong ito"),
+    "g_official": ("Official notices and news", "Opisyal na abiso at balita"),
+    "g_x": ("Emerging from posts on X (not confirmed)", "Lumalabas sa mga post sa X (hindi kumpirmado)"),
+    "g_web": ("Our website checks", "Aming pagsusuri ng website"),
+    "rails_seen": ("Payment system named in the reports", "Payment system na binanggit sa mga ulat"),
     "shared": ("Shared alert", "Ibinahaging alerto"),
     "not_found": ("That alert link is no longer valid.", "Hindi na wasto ang link ng alertong iyon."),
     "alert_at": ("alert at", "alerto sa"), "above": ("above alert level", "lampas sa antas ng alerto"),
@@ -348,7 +352,19 @@ def overview(lang, admin=False):
     picker(lang, ents, inc, reports, now)
     if not inc.empty:
         inc = inc.assign(rank=inc.level.map(lambda lv: -protocol.LEVELS.get(lv, protocol.LEVELS["user_reports"])[3]))
-        for r in inc.sort_values(["rank", "opened_at"]).itertuples():
+        groups = [("official", "📢 " + t("g_official", lang), ("confirmed_official", "in_news", "maintenance")),
+                  ("x", "💬 " + t("g_x", lang), ("user_reports",)),
+                  ("web", "🌐 " + t("g_web", lang), ("site_unreachable",))]
+        placed = set()
+        for _, title, levels in groups:
+            part = inc[inc.level.isin(levels)]
+            if part.empty:
+                continue
+            st.markdown(f"**{title}**")
+            for r in part.sort_values(["rank", "opened_at"]).itertuples():
+                alert_card(r, lang, admin)
+                placed.add(r.id)
+        for r in inc[~inc.id.isin(placed)].sort_values(["rank", "opened_at"]).itertuples():
             alert_card(r, lang, admin)
         st.info("🔐 " + protocol.SAFETY_LINE[lang])
 
@@ -578,7 +594,13 @@ def what_people_report(lang, reports):
     st.html('<div class="ow-list">' + "".join(
         f'<div class="ow-row"><span class="ow-name" style="font-weight:400">{html_escape(r.label)}</span>'
         f'<span class="ow-peak"><b>{r.reports}</b></span></div>' for r in counts.itertuples()) + "</div>")
-    st.caption("Number of problem reports in the last 24 hours, by what people say is wrong. We show counts only, "
+    rail_words = {"instapay": "InstaPay", "pesonet": "PESONet", "qrph": "QR Ph"}
+    ch = reports.channels[reports.channels != ""].str.split(",").explode() if not reports.empty else pd.Series(dtype=str)
+    rails = ch[ch.isin(list(rail_words))].value_counts()
+    if not rails.empty:
+        st.markdown(f"**{t('rails_seen', lang)}:** " + " · ".join(f"{rail_words[k]} {v}" for k, v in rails.items()))
+    st.caption("Number of problem reports in the last 24 hours, by what people say is wrong. A payment system is "
+               "counted only when the post names it. We show counts only, "
                "never anyone's posts or usernames." if lang == "en" else
                "Bilang mula sa mga post na itinuring ng aming AI na problema sa serbisyo. Bilang lang ang "
                "ipinapakita, hindi ang post o username ng sinuman.")
@@ -693,14 +715,12 @@ def about(lang):
         st.caption("X = problem reports on X · Notices = the institution's own advisories or X account · Web = its "
                    "website answers our checks (from the US). Each X search costs money, so they're added one at a "
                    "time.")
-    email = os.environ.get("OW_CONTACT_EMAIL", "")
     issues = REPO_URL + "/issues"
-    reach = (f"email **{email}** or [open an issue]({issues})" if email else f"[open an issue on GitHub]({issues})")
     st.markdown(f"""**Who runs this?** An independent volunteer project, not a company or a government office. The
 code and the rules are public: [{REPO_URL.split('//')[-1]}]({REPO_URL}).
 
-**Spotted a wrong alert? Are you from one of the institutions?** {reach}. We review corrections within a day; a
-corrected alert stays visible in History with the reason.
+**Spotted a wrong alert?** You can [open an issue on GitHub]({issues}). A corrected alert stays visible in History
+with the reason.
 
 **Citing this page:** each alert has its own link (🔗). Please describe it as *"users on X reported…, according to
 an unofficial monitor"*, not as a confirmed outage, unless the level says the institution confirmed it.
@@ -742,7 +762,8 @@ level of certainty is always stated.
   train its models. The data is stored in a database hosted by Neon.
 - *How long:* post text is deleted after {config.RETENTION_DAYS} days, and the post id is replaced with a one-way
   code, so only counts remain.
-- *Your rights:* if you think a post of yours is in our data, contact us (see above) and we'll delete it.
+- *Your rights:* if you think a post of yours is in our data and want it removed sooner, open an issue on GitHub
+  (link above) without posting the post itself.
 
 **Safety:** {protocol.SAFETY_LINE['en']}
 
@@ -1048,6 +1069,10 @@ with head:
                                        label_visibility="collapsed", width="content")
 lang = "fil" if lang_choice == "FIL" else "en"
 st.title(t("title", lang))
+if lang == "fil":
+    st.caption("🚧 Ginagawa pa ang bersyong Filipino. AI ang nagsalin ng lahat ng teksto at hindi pa ito nasusuri ng tao, "
+               "linya kada linya. *(Filipino version under construction: AI-translated, not yet checked "
+               "line by line.)*")
 st.caption(t("subtitle", lang) + " **" + t("unofficial", lang) + "**")
 
 show_admin = st.query_params.get("admin") == "1"
