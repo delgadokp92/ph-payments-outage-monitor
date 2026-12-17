@@ -81,7 +81,8 @@ class Fetcher:
         rp = self._robots[base]
         return rp is None or rp.can_fetch(config.USER_AGENT, url)
 
-    def get(self, url: str) -> Response:
+    def get(self, url: str, method: str = "GET") -> Response:
+        """method="HEAD" asks for headers only: an uptime check that never downloads the file or page."""
         host = urlsplit(url).netloc
         if host in self._refused:
             return Response(url, None, None, "", blocked=True, error="host refused earlier this run")
@@ -90,7 +91,7 @@ class Fetcher:
         self._wait(host)
         t0 = time.monotonic()
         try:
-            with self.client.stream("GET", url) as r:
+            with self.client.stream(method, url) as r:
                 body = b""
                 for chunk in r.iter_bytes():
                     body += chunk

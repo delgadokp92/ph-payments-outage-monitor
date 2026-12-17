@@ -60,7 +60,7 @@ def sync_targets(s: Session, path: Path | None = None) -> None:
                     s.add(tgt)
                 tgt.label, tgt.active = t["label"], True
                 tgt.ph_only = bool(t.get("ph_only", False))
-                tgt.mode = t.get("mode", "links") if kind == "advisory" else "links"
+                tgt.mode = t.get("mode", "links") if kind == "advisory" else t.get("mode", "get")
                 s.flush()
                 seen_targets.add(tgt.id)
     for ent in s.scalars(select(Entity)):
@@ -108,7 +108,7 @@ def _poll_advisory(s: Session, tgt: Target, resp) -> int:
     return new
 
 
-def _fetch_all(fetcher: Fetcher, urls: list[str], workers: int = 16) -> list:
+def _fetch_all(fetcher: Fetcher, urls: list[str], workers: int = 16, methods: list[str] | None = None) -> list:
     """Different hosts in parallel; each host's URLs in order on one thread, so the Fetcher's
     per-host spacing still holds. DB work stays on the calling thread."""
     by_host: dict[str, list[int]] = defaultdict(list)
@@ -118,7 +118,7 @@ def _fetch_all(fetcher: Fetcher, urls: list[str], workers: int = 16) -> list:
 
     def work(idxs: list[int]) -> None:
         for i in idxs:
-            out[i] = fetcher.get(urls[i])
+            out[i] = fetcher.get(urls[i], methods[i]) if methods and methods[i] != "GET" else fetcher.get(urls[i])
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(work, by_host.values()))
@@ -141,7 +141,8 @@ def run_once(fetcher: Fetcher | None = None, db_url: str | None = None, targets_
             skip = {t.id for t in targets if t.ph_only and config.IN_CLOUD}  # not even fetched
             feeds = news.sync_feeds(s, news_file)
             urls = [t.url for t in targets if t.id not in skip]
-            got = _fetch_all(fetcher, urls + [f.url for f in feeds])  # one polite pass over every host
+            methods = ["HEAD" if t.kind == "uptime" and t.mode == "head" else "GET" for t in targets if t.id not in skip]
+            got = _fetch_all(fetcher, urls + [f.url for f in feeds], methods=methods + ["GET"] * len(feeds))  # one polite pass over every host
             fetched, feed_resps = iter(got[: len(urls)]), got[len(urls):]
             for tgt in targets:
                 if tgt.id in skip:

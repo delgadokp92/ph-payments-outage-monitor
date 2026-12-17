@@ -7,6 +7,15 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.1.1 (2026-12-17)
+
+- Website checks can be "headers only" (`mode: head` in targets.yaml): they never download the page or file.
+- PNB and UnionBank homepages refuse automated clients, so each is now checked through another public
+  link on its own site, headers only:
+  - PNB: the downloadable-forms page.
+  - UnionBank: a public PDF.
+- Security Bank, BancNet and BDO also refuse those links, so they stay unchanged.
+
 ## 2.1.0 (2026-12-17)
 
 **Alert lifecycle**

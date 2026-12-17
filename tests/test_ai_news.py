@@ -402,3 +402,34 @@ def test_list_refresh_reads_only_newer_lists(tmp_path, monkeypatch):
     assert {r["key"]: r["as_of"] for r in institutions.sources_as_of()} == {"instapay": "30 November 2026",
                                                                            "pesonet": "31 October 2026"}
     assert institutions.parse_date("31 October 2026") < institutions.parse_date("November 30, 2026")
+
+
+def test_head_mode_targets_never_download(tmp_path):
+    """mode: head uptime targets are checked with HEAD only; other targets still use GET."""
+    from outagewatch.collect import run_once
+    from outagewatch.fetch import Fetcher
+    seen = []
+
+    def site(req):
+        seen.append((req.method, req.url.path))
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, text="" if req.method == "HEAD" else "<html>ok</html>")
+
+    tf = tmp_path / "targets.yaml"
+    tf.write_text("""entities:
+  - key: ubp
+    name: UnionBank
+    kind: bank
+    uptime:
+      - {label: website, url: "https://ubp.test/files/report.pdf", mode: head}
+  - key: bpi
+    name: BPI
+    kind: bank
+    uptime:
+      - {label: website, url: "https://bpi.test/"}
+""", encoding="utf-8")
+    f = Fetcher(httpx.Client(transport=httpx.MockTransport(site)), per_host_delay=0)
+    run = run_once(f, f"sqlite:///{tmp_path / 'h.db'}", tf, news_file=tmp_path / "none.yaml")
+    assert ("HEAD", "/files/report.pdf") in seen and ("GET", "/files/report.pdf") not in seen
+    assert ("GET", "/") in seen and run.failures == 0

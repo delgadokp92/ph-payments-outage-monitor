@@ -14,6 +14,10 @@
 #   bdo.com.ph, pnb.com.ph, unionbankph.com homepages answer plain HTTP clients with 403 -> they
 #   will show as "blocked" (never counted as an outage). Kept so we can see whether that changes.
 #   dbp.ph timed out (15s) -> left out until checked by hand.
+#   mode: head (uptime only) = ask for headers only, never download. Used where the homepage refuses automated
+#   clients but another public page or file on the same site answers our honest user agent (robots.txt allowed).
+#   Tried 2026-12-17 and still refused, so left as they are: Security Bank (Cloudflare 403 even for files),
+#   BancNet (Sucuri bot check), BDO files (Akamai 403, even from the PH).
 #   online.bdo / online.bpi / online.metrobank hostnames did not resolve -> left out.
 #   bancnet: bancnetonline.com had a broken TLS chain; bancnet.com.ph (confirmed as BancNet's site)
 #   sits behind a Sucuri JS challenge -> shows as "blocked" until that changes.
@@ -73,7 +77,9 @@ entities:
     aliases: [PNB, Philippine National Bank]
     kind: bank
     uptime:
-      - {label: website, url: "https://www.pnb.com.ph/"}
+      # Homepage refuses automated clients (403); this public page answers our honest user agent and
+      # robots.txt allows it. Headers only (mode: head), so the page is never downloaded. Probed 2026-12-17.
+      - {label: website, url: "https://www.pnb.com.ph/bank-account-downloadable-forms", mode: head}
   - key: securitybank
     name: Security Bank
     official_name: "Security Bank Corporation"
@@ -87,7 +93,10 @@ entities:
     aliases: [UnionBank, Union Bank of the Philippines, UB Online]
     kind: bank
     uptime:
-      - {label: website, url: "https://www.unionbankph.com/"}
+      # Homepage refuses automated clients (403); this public PDF on the same server answers our honest user
+      # agent. Headers only (mode: head): the 9 MB file is never downloaded. If it moves, the check reads
+      # "error" (never opens an alert); pick another public file then. Probed 2026-12-17.
+      - {label: website, url: "https://www.unionbankph.com/sites/default/files/2026-04/UBP2025ASR.pdf", mode: head}
       - {label: online banking, url: "https://online.unionbankph.com/online-banking/login"}
   - key: rcbc
     name: Rizal Commercial Banking Corporation
