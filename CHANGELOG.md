@@ -7,6 +7,16 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.2.2 (2026-12-17)
+
+**"Problem reports on X" is now a compact table**
+- One line per institution: a 24-hour trend line on a shared scale (the dotted top is the alert level), and "busiest hour vs. alert level" (e.g. "3 of 8").
+- It fits a phone screen.
+- The per-institution chart in "Your bank or e-wallet" has the dashed alert line.
+
+**Wording**
+- Singular and plural counts ("1 report").
+
 ## 2.2.1 (2026-12-17)
 
 **Fix: collector runs failing (8:00 PM PHT onwards)**

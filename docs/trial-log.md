@@ -8,7 +8,7 @@
 These stay unchanged unless the owner approves.
 - **Report-based alert:** at least 8 reports in an hour, and 3 times the usual rate. It stays open while there are 4 or more an hour.
 - **Notices and news:** they keep an alert open for 6 hours.
-- **X budget:** $3/day and $30/month, set by the owner on 2026-12-17 to fit 15 searches. It was $1/day and $10/month before.
+- **X budget:** $3/day and $30/month, set as GitHub variables by the owner on 2026-12-17 to fit 15 searches. It was $1/day and $10/month before.
 - **AI budget:** $0.50/day and $10/month.
 
 ## How entries are written
@@ -34,3 +34,5 @@ Urgent items are flagged to the owner whenever they are seen:
   - From the cloud, the websites of BDO, Security Bank, BancNet and PNB can't be read.
 - **Alerts.** None opened. The highest hourly report count was 3 (BPI), below the alert level of 8.
 - **Correction.** Incident 1 (BDO, 2026-12-16) was marked a false alarm. Its website check ran from overseas servers.
+- **Collector outage.** Runs failed from 20:00 to about 20:45 PHT. The cause was a stamp that was too long for its database column, triggered by the BDO false-alarm update. Fixed in v2.2.1.
+- **X searches.** From v2.2.0: 15 problem-report searches plus the official accounts.

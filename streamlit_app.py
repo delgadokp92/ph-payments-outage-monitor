@@ -103,7 +103,9 @@ T = {  # UI text, English / Filipino
                   "🟢 walang senyales ng problema · 🟠 may ulat, balita o abiso · 🔴 kinumpirma ng institusyon · "
                   "🟡 hindi tumutugon ang website. Nakasulat sa tabi ng bawat pangalan kung bakit."),
     "n_reports_1h": ("{n} reports in the last hour", "{n} ulat sa nakaraang oras"),
+    "n_reports_1h_one": ("1 report in the last hour", "1 ulat sa nakaraang oras"),
     "n_reports_day": ("{n} reports today", "{n} ulat ngayong araw"),
+    "n_reports_day_one": ("1 report today", "1 ulat ngayong araw"),
     "n_news": ("in the news", "nasa balita"), "n_notice": ("official notice", "opisyal na abiso"),
     "web_down": ("website not responding", "hindi tumutugon ang website"),
     "none": ("No problems detected right now", "Walang nakitang problema ngayon"),
@@ -153,7 +155,10 @@ h1 {font-size: 1.75rem !important; line-height: 1.2 !important; padding-bottom: 
 .ow-list {border: 1px solid #e3e7ee; border-radius: 0.6rem; overflow: hidden; margin-bottom: 0.4rem;}
 .ow-row {display: flex; gap: 0.6rem; align-items: baseline; padding: 0.5rem 0.75rem; border-top: 1px solid #eef1f5;}
 .ow-row:first-child {border-top: none;} .ow-row.bad {background: #fffaf2;}
-.ow-name {font-weight: 600; flex: 1 1 auto;} .ow-why {font-size: 0.85rem; color: #5a6475; text-align: right; white-space: nowrap;}
+.ow-name {font-weight: 600; flex: 1 1 45%; min-width: 0;}
+.ow-why {font-size: 0.85rem; color: #5a6475; text-align: right; flex: 0 1 55%;}
+.ow-spark {flex: 0 0 auto; align-self: center;} .ow-peak {flex: 0 0 4.6rem; text-align: right; font-size: 0.85rem;}
+.ow-peak small {color: #5a6475;}
 .ow-row.bad .ow-why {color: #8a4b00; font-weight: 600;}
 </style>""")
 
@@ -179,6 +184,11 @@ def ago(ts, lang) -> str:
     m = max(0, int((utcnow() - pd.Timestamp(ts).to_pydatetime()).total_seconds() // 60))
     span = f"{m} min" if m < 90 else (f"{m // 60} h" if m < 48 * 60 else f"{m // 1440} d")
     return f"{span} {t('ago', lang)}"
+
+
+def tn(key: str, n: int, lang: str) -> str:
+    """Count phrase with the right singular/plural."""
+    return t(key + "_one", lang) if n == 1 and key + "_one" in T else t(key, lang).format(n=n)
 
 
 def t(key: str, lang: str) -> str:
@@ -280,7 +290,7 @@ def alert_card(r, lang, admin=False, closed=False):
         st.caption(f"{t('since', lang)} {pht(r.opened_at)} PHT · {t('newest', lang)} {ago(last_signal(r), lang)}")
         facts = []
         if ev.get("reports_1h"):
-            facts.append(f"👥 {t('n_reports_1h', lang).format(n=ev['reports_1h'])}")
+            facts.append(f"👥 {tn('n_reports_1h', ev['reports_1h'], lang)}")
         if ev.get("down"):
             facts.append(f"🌐 {t('website_down', lang)}")
         if facts:
@@ -345,7 +355,7 @@ def why(e, open_by, per_1h, per_day, lang, cov=None) -> tuple[str, str, bool]:
         c = (cov or {}).get(e.id, {})
         # Operators (PCHC, BancNet) are judged through the rails the public knows, so no "limited" label there.
         thin = cov is not None and e.kind != "operator" and not (c.get("x") and (c.get("web") or c.get("notices")))
-        extra = f" · {t('n_reports_day', lang).format(n=n_day)}" if n_day else ""
+        extra = f" · {tn('n_reports_day', n_day, lang)}" if n_day else ""
         extra += f" · {t('limited', lang)}" if thin else ""
         return "🟢", ("No signals" if lang == "en" else "Walang senyales") + extra, False
     r = open_by[e.id]
@@ -357,7 +367,7 @@ def why(e, open_by, per_1h, per_day, lang, cov=None) -> tuple[str, str, bool]:
     if ev.get("news"):
         parts.append(t("n_news", lang))
     if n_1h or ev.get("reports_1h"):
-        parts.append(t("n_reports_1h", lang).format(n=max(n_1h, ev.get("reports_1h", 0))))
+        parts.append(tn("n_reports_1h", max(n_1h, ev.get("reports_1h", 0)), lang))
     if ev.get("down"):
         parts.append(t("web_down", lang))
     return icon, (" · ".join(parts) or level_label(r.level, lang)[1]).capitalize(), True
@@ -393,41 +403,48 @@ def coverage_note(c: dict, lang: str) -> str:
 
 
 def activity_chart(lang, ents, reports, now, cov):
-    """Small multiples: hourly problem reports per institution against the alert level, same scale for all."""
+    """Compact table: one row per institution with reports in the last 24 h, a trend line on a shared scale
+    (the top of the scale is the alert level), and the busiest hour against the alert level."""
     k, n = sum(1 for c in cov.values() if c["x"]), len(ents)
     st.markdown(f"**{t('activity', lang)}**", help=t("activity_help", lang).format(r=config.X_SPIKE_RATIO, k=k, n=n))
     if reports.empty:
         st.caption(t("no_activity", lang))
         return
     names = dict(zip(ents.id, ents.name))
-    totals = reports.groupby("entity_id").size().sort_values(ascending=False)
     hours = pd.date_range((pd.Timestamp(now) + PHT).floor("h") - pd.Timedelta(hours=23), periods=24, freq="h")
-    frames = []
-    for ent_id in totals.index[:6]:
-        r = reports[reports.entity_id == ent_id]
+    rows = []
+    for ent_id, r in reports.groupby("entity_id"):
         counts = (pd.to_datetime(r.created_at) + PHT).dt.floor("h").value_counts()
-        frames.append(pd.DataFrame({"hour": hours, "reports": [int(counts.get(h, 0)) for h in hours],
-                                    "who": f"{names.get(ent_id, '?')} · {int(totals[ent_id])}"}))
-    df = pd.concat(frames)
-    top = max(config.X_SPIKE_MIN + 2, int(df.reports.max()) + 1)
-    y = alt.Y("reports:Q", title=None, scale=alt.Scale(domain=[0, top]),
-              axis=alt.Axis(values=[0, config.X_SPIKE_MIN], gridColor="#eef1f5", domain=False, ticks=False))
-    for who, g in df.groupby("who", sort=False):
-        base = alt.Chart(g)
-        area = base.mark_area(color=ACCENT, opacity=0.12, interpolate="monotone").encode(x="hour:T", y=y)
-        line = base.mark_line(color=ACCENT, strokeWidth=2, interpolate="monotone").encode(
-            x=alt.X("hour:T", title=None, axis=alt.Axis(format="%I %p", grid=False, labelAngle=0, tickCount=6)),
-            y=y)
-        hover = base.mark_point(size=120, opacity=0).encode(
-            x="hour:T", y=y, tooltip=[alt.Tooltip("hour:T", title="Hour (PHT)", format="%b %d, %I %p"),
-                                      alt.Tooltip("reports:Q", title="Reports")])
-        rule = alt.Chart(pd.DataFrame({"y": [config.X_SPIKE_MIN]})).mark_rule(
-            color="#9aa3b2", strokeDash=[4, 4], strokeWidth=1).encode(y="y:Q")
-        label = alt.Chart(pd.DataFrame({"y": [config.X_SPIKE_MIN], "t": [t("alert_level", lang)]})).mark_text(
-            align="left", dx=4, dy=-6, color="#6b7385", fontSize=11).encode(
-            y="y:Q", x=alt.value(0), text="t:N")
-        st.caption(who)
-        st.altair_chart((area + line + rule + label + hover).properties(height=100), width="stretch")
+        series = [int(counts.get(h, 0)) for h in hours]
+        rows.append({"who": names.get(ent_id, "?"), "trend": series, "peak": max(series), "today": len(r)})
+    rows.sort(key=lambda x: (-x["peak"], -x["today"]))
+    top = max([config.X_SPIKE_MIN] + [x["peak"] for x in rows])
+    of = "of" if lang == "en" else "sa"
+    today_w = "today" if lang == "en" else "ngayon"
+
+    def spark(series: list[int]) -> str:
+        w, h = 84, 22
+        pts = " ".join(f"{i * w / 23:.1f},{h - 1 - v * (h - 2) / top:.1f}" for i, v in enumerate(series))
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
+               f'<line x1="0" y1="1" x2="{w}" y2="1" stroke="#c3c9d4" stroke-dasharray="3 3" stroke-width="1"/>'
+               f'<polyline points="{pts}" fill="none" stroke="{ACCENT}" stroke-width="1.6" '
+               f'stroke-linejoin="round"/></svg>')
+        import base64  # st.html strips inline <svg>; as an image it's kept
+        return (f'<img alt="hourly reports" width="{w}" height="{h}" '
+                f'src="data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()}">')
+
+    body = "".join(
+        f'<div class="ow-row"><span class="ow-name">{html_escape(x["who"])}</span>'
+        f'<span class="ow-spark">{spark(x["trend"])}</span>'
+        f'<span class="ow-peak"><b>{x["peak"]}</b> {of} {config.X_SPIKE_MIN}<br><small>{x["today"]} {today_w}</small>'
+        f'</span></div>' for x in rows)
+    st.html(f'<div class="ow-list">{body}</div>')
+    st.caption(("Line: reports per hour over the last 24 hours; the dotted top is the alert level. \"3 of {m}\" = "
+                "3 reports in the busiest hour, {m} needed for an alert. Pick an institution below for its chart."
+                if lang == "en" else
+                "Linya: ulat kada oras sa nakaraang 24 oras; ang tuldok-tuldok sa itaas ay ang antas ng alerto. "
+                "\"3 sa {m}\" = 3 ulat sa pinakamaraming oras, {m} ang kailangan para sa alerto. Pumili ng "
+                "institusyon sa ibaba para sa chart nito.").format(m=config.X_SPIKE_MIN))
 
 
 def institutions_section(lang, ents, inc, reports, now, cov=None):
@@ -473,12 +490,18 @@ def institution_detail(lang, e, inc, reports, now):
         counts = (pd.to_datetime(r.created_at) + PHT).dt.floor("h").value_counts() if not r.empty else pd.Series(dtype=int)
         df = pd.DataFrame({"hour": hours, "reports": [int(counts.get(h, 0)) for h in hours]})
         st.caption(f"{t('per_hour', lang)} · {int(df.reports.sum())} {t('reports_today', lang)}")
+        top = max(config.X_SPIKE_MIN + 2, int(df.reports.max()) + 1)
         bars = alt.Chart(df).mark_bar(color=ACCENT, cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
             x=alt.X("hour:T", title=None, axis=alt.Axis(format="%I %p", grid=False, labelAngle=0)),
-            y=alt.Y("reports:Q", title=None, axis=alt.Axis(tickMinStep=1, gridColor="#ececec")),
+            y=alt.Y("reports:Q", title=None, scale=alt.Scale(domain=[0, top]),
+                    axis=alt.Axis(tickMinStep=1, gridColor="#ececec")),
             tooltip=[alt.Tooltip("hour:T", title="Hour (PHT)", format="%b %d, %I %p"), alt.Tooltip("reports:Q")],
-        ).properties(height=140)
-        st.altair_chart(bars, width="stretch")
+        )
+        rule = alt.Chart(pd.DataFrame({"y": [config.X_SPIKE_MIN]})).mark_rule(
+            color="#9aa3b2", strokeDash=[4, 4], strokeWidth=1).encode(y="y:Q")
+        label = alt.Chart(pd.DataFrame({"y": [config.X_SPIKE_MIN], "t": [t("alert_level", lang)]})).mark_text(
+            align="left", dx=4, dy=-6, color="#6b7385", fontSize=11).encode(y="y:Q", x=alt.value(0), text="t:N")
+        st.altair_chart((bars + rule + label).properties(height=150), width="stretch")
         adv = q("""SELECT found_at, title, url, planned FROM advisory WHERE entity_id = :e AND outage_related
                    AND NOT is_baseline ORDER BY found_at DESC LIMIT 3""", e=int(e.id))
         for a in adv.itertuples():
