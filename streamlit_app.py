@@ -134,6 +134,20 @@ T = {  # UI text, English / Filipino
     "pick_ph": ("Type a name: BPI, GCash, Maya, BDO ...", "I-type ang pangalan: BPI, GCash, Maya, BDO ..."),
     "news_btn": ("Read the news story", "Basahin ang balita"),
     "link": ("Link to this alert", "Link sa alertong ito"),
+    "card_tag": ("PH Payments Outage Monitor · unofficial, from public information, not affiliated with the BSP or the "
+                 "institution", "PH Payments Outage Monitor · hindi opisyal, mula sa pampublikong impormasyon, hindi "
+                 "kaugnay ng BSP o ng institusyon"),
+    "shared_note": ("You opened a link to one alert. This is an unofficial monitor: unless the level says the "
+                    "institution confirmed it, this is not a confirmed outage. Check the institution's official "
+                    "channels.", "Binuksan mo ang link sa isang alerto. Hindi opisyal ang monitor na ito: maliban kung "
+                    "sinabi ng antas na kinumpirma ng institusyon, hindi ito kumpirmadong aberya. Tingnan ang opisyal "
+                    "na channels ng institusyon."),
+    "ok_note": ("We see no signs of problems in the sources we watch. That doesn't guarantee everything works for "
+                "you: check the official channels if you have trouble.", "Wala kaming nakikitang senyales ng problema "
+                "sa mga binabantayan namin. Hindi ito garantiya na gumagana ang lahat: tingnan ang opisyal na channels "
+                "kung may problema ka."),
+    "x_note": ("Reports are posts by members of the public on X. We don't verify them one by one.",
+               "Ang mga ulat ay mga post ng publiko sa X. Hindi namin isa-isang bine-verify ang mga ito."),
     "g_official": ("Official notices and news", "Opisyal na abiso at balita"),
     "g_x": ("Emerging from posts on X (not confirmed)", "Lumalabas sa mga post sa X (hindi kumpirmado)"),
     "g_web": ("Our website checks", "Aming pagsusuri ng website"),
@@ -305,7 +319,8 @@ def alert_card(r, lang, admin=False, closed=False):
         st.markdown(f"**{head}**")
         st.write(body)
         if closed:
-            st.caption(f"{t('since', lang)} {pht(r.opened_at)} · {t('closed', lang).lower()} {pht(r.closed_at)} PHT")
+            st.caption(f"{t('since', lang)} {pht(r.opened_at)} · {t('closed', lang).lower()} {pht(r.closed_at)} PHT"
+                       f"  \n📡 {t('card_tag', lang)}")
             return
         st.caption(f"{t('since', lang)} {pht(r.opened_at)} PHT · {t('newest', lang)} {ago(last_signal(r), lang)}")
         facts = []
@@ -323,7 +338,8 @@ def alert_card(r, lang, admin=False, closed=False):
                 st.link_button(f"📰 {t('news_btn', lang)} ({n['source']})", n["url"])
             if admin and ev.get("x_search"):  # operator only: the public page never leads to people's posts
                 st.link_button(f"🔎 {t('see_x', lang)}", ev["x_search"])
-        st.caption(f"[🔗 {t('link', lang)}]({APP_URL}?alert={int(r.id)}{'&lang=fil' if lang == 'fil' else ''})")
+        st.caption(f"[🔗 {t('link', lang)}]({APP_URL}?alert={int(r.id)}{'&lang=fil' if lang == 'fil' else ''})  \n"
+                   f"📡 {t('card_tag', lang)}")
         if admin:
             st.caption(f"Operator: status {r.status} · {r.summary} · text: {r.public_source}")
 
@@ -488,7 +504,7 @@ def activity_chart(lang, ents, reports, now, cov):
     st.caption(("Line: reports per hour, last 24 hours; dotted line: the alert level. Big number: reports in the "
                 "busiest hour." if lang == "en" else
                 "Linya: ulat kada oras, nakaraang 24 oras; tuldok-tuldok: antas ng alerto. Malaking numero: ulat "
-                "sa pinakamaraming oras."))
+                "sa pinakamaraming oras.") + " " + t("x_note", lang))
 
 
 @st.cache_data(ttl=60)
@@ -521,6 +537,7 @@ def shared_alert(lang, admin=False):
         st.caption(t("not_found", lang))
         return
     st.markdown(f"**🔗 {t('shared', lang)}**")
+    st.caption(t("shared_note", lang))
     row = next(r.itertuples())
     alert_card(row, lang, admin, closed=row.status in ("resolved", "false_alarm"))
 
@@ -553,6 +570,7 @@ def institution_detail(lang, e, inc, reports, now):
             st.caption(e["official_name"])
         if mine.empty:
             st.markdown(f"**⚪ {e['name']}: {t('ok', lang)}**")
+            st.caption(t("ok_note", lang))
         else:
             icon, label = level_label(mine.iloc[0].level, lang)
             st.markdown(f"**{icon} {e['name']}: {label}**")
@@ -686,7 +704,10 @@ def history(lang):
         + f'<br><small><a href="{APP_URL}?alert={x["id"]}" target="_blank">🔗 {t("link", lang)}</a></small></div>'
         for x in rows) + "</div>")
     st.download_button("⬇️ Download (CSV)" if lang == "en" else "⬇️ I-download (CSV)",
-                       pd.DataFrame(rows).drop(columns="icon").to_csv(index=False).encode(),
+                       pd.DataFrame(rows).drop(columns="icon").assign(
+                           note="Unofficial monitor from public information; not affiliated with the BSP or any "
+                                "institution. Not a confirmed outage unless status says the institution confirmed it."
+                       ).to_csv(index=False).encode(),
                        file_name="ph-payments-alerts-30d.csv", mime="text/csv")
     st.caption("Last 30 days. Times are Philippine time. False alarms stay listed with the reason, per our "
                "information protocol." if lang == "en" else
@@ -766,6 +787,15 @@ level of certainty is always stated.
   (link above) without posting the post itself.
 
 **Safety:** {protocol.SAFETY_LINE['en']}
+
+**What this page is not:** it is not an official source, and it says nothing about any institution's financial
+health or the safety of your deposits. A service problem is not a sign that a bank is in trouble. Don't make
+financial decisions based on this page, and check the institution's official channels before acting. It is not
+financial, legal or professional advice, and it is provided as is, without any guarantee that it is complete,
+correct or up to date.
+
+**Names:** institution and payment-system names are used only to identify them. All trademarks belong to their
+owners; we don't use any logos.
 
 **Rail participation** comes only from the BSP's published participant lists (InstaPay, PESONet, QR Ph,
 Bills Pay PH, eGovPay).

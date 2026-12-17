@@ -35,6 +35,13 @@ media and data privacy.
   - emerging from posts on X (not confirmed)
   - our website checks
 - "What people report" also shows a payment system (InstaPay, PESONet, QR Ph), counted only when posts name it.
+- More disclaimers where people meet the data without the header:
+  - every alert card carries a small "unofficial" tag, so screenshots keep the context
+  - shared alert links
+  - an institution with no problems ("not a guarantee")
+  - the X table ("posts by the public, not verified one by one")
+  - the CSV download
+  - About: what the page is not (no meaning for financial health, not advice, as is) and trademarks
 - The Filipino version says it's under construction: AI-translated, not yet checked line by line.
 
 **Privacy**
