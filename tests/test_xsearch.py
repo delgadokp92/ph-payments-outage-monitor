@@ -184,7 +184,7 @@ def test_complaint_spike_is_suspected_only(xenv, monkeypatch):
         assert json.loads(inc.evidence)["reports_1h"] == 9
         # AI is off in tests: the public text is the protocol template, and it passes the protocol check
         from outagewatch import protocol
-        assert inc.public_source.startswith("template#user_reports#")
+        assert inc.public_source.startswith("template#ur#")
         assert protocol.check(inc.public_headline_en, inc.public_body_en) == []
         assert protocol.check(inc.public_headline_fil, inc.public_body_fil) == []
 

@@ -238,7 +238,7 @@ def _store(s: Session, q: Query, p: dict, entities: dict[str, int], by_user_id: 
         item = advisories.Item(" ".join(p["text"].split())[:500], f"https://x.com/i/status/{p['id']}")
         if item.outage_related and not s.scalars(select(Advisory.id).where(Advisory.fingerprint == item.fingerprint)).first():
             s.add(Advisory(entity_id=ent_id, target_id=None, fingerprint=item.fingerprint, title=item.title,
-                           url=item.url, outage_related=True, planned=item.planned,
+                           url=item.url[:1000], outage_related=True, planned=item.planned,
                            channels=",".join(item.channels), is_baseline=False))
     return 1
 

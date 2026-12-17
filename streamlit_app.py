@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 try:  # Streamlit Cloud secrets -> env, before outagewatch.config is imported
-    for k in ("OW_DATABASE_URL", "OW_ADMIN_PASSWORD"):
+    for k in ("OW_DATABASE_URL", "OW_ADMIN_PASSWORD", "OW_VIEWER_PASSWORD"):
         if k in st.secrets and not os.environ.get(k):
             os.environ[k] = st.secrets[k]
 except Exception:  # no secrets.toml locally
@@ -883,6 +883,33 @@ def admin():
 
 
 # ----------------------------------------------------------------------------------------- page
+def viewer_gate() -> None:
+    """Trial period: with OW_VIEWER_PASSWORD set (Streamlit Secrets), only people with the password can see the
+    page. Remove the secret to make the app public. A link with ?k=<password> opens it directly (bookmarkable)."""
+    pw = os.environ.get("OW_VIEWER_PASSWORD", "")
+    if not pw or st.session_state.get("viewer_ok"):
+        return
+    ok = [pw.encode()] + ([os.environ["OW_ADMIN_PASSWORD"].encode()] if os.environ.get("OW_ADMIN_PASSWORD") else [])
+    given = st.query_params.get("k", "")
+    if given and any(hmac.compare_digest(given.encode(), p) for p in ok):
+        st.session_state.viewer_ok = True
+        return
+    st.markdown("📡 **PH Payments Outage Monitor**")
+    st.info("This monitor is in a private trial. Enter the password you were given.")
+    entered = st.text_input("Password", type="password")
+    if entered and any(hmac.compare_digest(entered.encode(), p) for p in ok):
+        st.session_state.viewer_ok = True
+        st.rerun()
+    elif entered:
+        st.error("Wrong password.")
+    st.stop()
+
+
+viewer_gate()
+if os.environ.get("OW_VIEWER_PASSWORD"):
+    st.warning("🧪 Trial version, shared privately for testing. Alerts may be wrong or late; don't share it "
+               "publicly yet.", icon=None)
+
 head = st.container(horizontal=True, vertical_alignment="center")
 with head:
     st.markdown("📡 **PH Payments Outage Monitor**", width="stretch")

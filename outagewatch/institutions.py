@@ -170,10 +170,12 @@ def refresh(llm, folder: Path | None = None, log=print) -> tuple[bool, str]:
         return False, "stopped: " + err
     folder = Path(folder or LIST_DIR)
     rows = {r["key"]: r for r in sources_as_of()}
+    rehashed = False
     for key, _, url in SOURCES:  # re-uploads of the same list: record the new hash, nothing else
         if verdicts.get(key) == "same_date" and key in rows:
             rows[key]["sha256"] = hashlib.sha256((folder / local_name(url)).read_bytes()).hexdigest()
-    if rows:
+            rehashed = True
+    if rehashed:  # untouched otherwise, so the weekly job doesn't commit a no-op
         _write_sources(list(rows.values()))
     new = [k for k, v in verdicts.items() if v == "new"]
     if not new:
@@ -252,7 +254,7 @@ def import_lists(llm, folder: Path | None = None, try_official: bool = True, log
 
 def _write(merged: dict, sources: list) -> None:
     with INSTITUTIONS_CSV.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["name", "norm_key", "category", "rails"])
         for k, r in sorted(merged.items(), key=lambda kv: kv[1]["name"].lower()):
             w.writerow([r["name"], k, r["category"], ";".join(r["rails"])])
@@ -263,7 +265,8 @@ def _write_sources(sources: list) -> None:
     order = [k for k, _, _ in SOURCES]
     sources = sorted(sources, key=lambda r: order.index(r["key"]) if r["key"] in order else 99)
     with SOURCES_CSV.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["key", "rail", "url", "as_of", "count", "sha256", "list_title"])
+        w = csv.DictWriter(f, fieldnames=["key", "rail", "url", "as_of", "count", "sha256", "list_title"],
+                           lineterminator="\n")
         w.writeheader()
         w.writerows(sources)
 
@@ -279,7 +282,7 @@ def remerge(path: Path | None = None) -> int:
             if len(r["name"]) > len(row["name"]) and "(" not in r["name"]:
                 row["name"] = r["name"]
     with p.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["name", "norm_key", "category", "rails"])
         order = [x for x, _, _ in SOURCES]
         for k, r in sorted(merged.items(), key=lambda kv: kv[1]["name"].lower()):

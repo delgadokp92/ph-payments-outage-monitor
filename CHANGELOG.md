@@ -7,6 +7,24 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.2.1 (2026-12-17)
+
+**Fix: collector runs failing (8:00 PM PHT onwards)**
+- The alert-text stamp could be longer than its database column (32 characters). Postgres rejects that, so the whole run failed.
+  - It happened once an alert was marked a false alarm.
+  - The same bug would have hit any "confirmed" alert, and any alert text written by AI.
+- Stamps are now at most 20 characters, and a test checks this.
+- Advisory links are trimmed to fit their column.
+
+**Fix: list refresh**
+- The weekly refresh no longer rewrites (and commits) the sources file when nothing changed.
+
+**Private trial**
+- With `OW_VIEWER_PASSWORD` set in Streamlit Secrets, only people with the password can open the app.
+- A link with `?k=<password>` opens it directly.
+- A "trial version" notice is shown.
+- To go public, remove the secret.
+
 ## 2.2.0 (2026-12-17)
 
 **Dashboard**

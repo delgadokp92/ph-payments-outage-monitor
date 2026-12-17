@@ -282,6 +282,16 @@ def _facts(inc: Incident, name: str) -> dict:
     }
 
 
+# incident.public_source is VARCHAR(32) in production (Postgres enforces it; SQLite doesn't), so the stamp is
+# kept short by design: "<ai|template>#<level code>#<8 hex of the evidence hash>", at most 20 characters.
+LEVEL_CODE = {"confirmed_official": "co", "in_news": "nw", "user_reports": "ur", "site_unreachable": "su",
+              "maintenance": "mt", "resolved": "re", "false_alarm": "fa"}
+
+
+def public_stamp(level: str, evidence_hash: str | None) -> str:
+    return f"#{LEVEL_CODE.get(level, level[:4])}#{(evidence_hash or '')[:8]}"
+
+
 def refresh_public_text(s: Session, llm=None) -> str:
     """Write public text for incidents whose evidence changed (open ones, and those just closed)."""
     now = utcnow()
@@ -294,11 +304,12 @@ def refresh_public_text(s: Session, llm=None) -> str:
         level = inc.level or "user_reports"
         if inc.status in ("resolved", "false_alarm"):
             level = inc.status
-        stamp = f"#{level}#{(inc.evidence_hash or '')[:12]}"
+        stamp = public_stamp(level, inc.evidence_hash)
         if inc.public_source.endswith(stamp):
             continue  # this evidence is already published
         # Same level, AI text written recently: keep it a little longer rather than rewrite on every count change.
-        if (inc.public_source.startswith("ai") and f"#{level}#" in inc.public_source and inc.public_updated_at
+        if (inc.public_source.startswith("ai#") and f"#{LEVEL_CODE.get(level, level)}#" in inc.public_source
+                and inc.public_updated_at
                 and now - inc.public_updated_at < timedelta(minutes=config.AI_EXPLAIN_GAP_MIN)):
             continue
         text, source = None, "template"
@@ -320,7 +331,7 @@ def refresh_public_text(s: Session, llm=None) -> str:
                     s.add(AICall(purpose="explain", model=config.AI_EXPLAIN_MODEL,
                                  note=f"rejected by protocol: {', '.join(sorted(set(bad)))}"))
                 else:
-                    text, source = data, f"ai:{config.AI_EXPLAIN_MODEL}:{EXPLAIN_PROMPT_VERSION}"
+                    text, source = data, "ai"  # model and prompt version are in the ai_call ledger
         if text is None:
             ev = json.loads(inc.evidence or "{}")
             ev["correction"] = inc.correction

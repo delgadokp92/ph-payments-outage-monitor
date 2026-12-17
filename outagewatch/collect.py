@@ -85,7 +85,7 @@ def _poll_maintenance_page(s: Session, tgt: Target, resp) -> int:
     title = "Maintenance schedule updated: " + " | ".join(new_lines)[:460]
     item = advisories.Item(title, resp.url)
     s.add(Advisory(
-        entity_id=tgt.entity_id, target_id=tgt.id, fingerprint=item.fingerprint, title=title, url=resp.url,
+        entity_id=tgt.entity_id, target_id=tgt.id, fingerprint=item.fingerprint, title=title, url=resp.url[:1000],
         outage_related=True, planned=True, channels=",".join(item.channels), is_baseline=False,
     ))
     return 1
@@ -100,7 +100,7 @@ def _poll_advisory(s: Session, tgt: Target, resp) -> int:
             continue
         s.add(Advisory(
             entity_id=tgt.entity_id, target_id=tgt.id, fingerprint=item.fingerprint, title=item.title,
-            url=item.url, outage_related=item.outage_related, planned=item.planned,
+            url=item.url[:1000], outage_related=item.outage_related, planned=item.planned,
             channels=",".join(item.channels), is_baseline=not tgt.baselined,
         ))
         new += 1

@@ -170,7 +170,7 @@ def test_ai_attribution_moves_reports_to_the_right_institution(aienv):
     with session(db) as s:
         inc = s.scalars(select(Incident)).one()
         assert inc.entity.key == "bpi" and inc.level == "user_reports"
-        assert inc.public_source.startswith(f"ai:{config.AI_EXPLAIN_MODEL}")
+        assert inc.public_source.startswith("ai#")
         assert inc.public_headline_en == llm.explain["headline_en"]
     explain = [c for c in llm.calls if c["model"] == config.AI_EXPLAIN_MODEL]
     assert len(explain) == 1 and explain[0]["fallbacks"] is True
@@ -459,3 +459,16 @@ def test_trial_report_and_replay(aienv):
         r = trial.replay(s, days=3, thresholds=(6, 8, 15))
     assert sum(len(v) for v in r["by_threshold"][6].values()) >= 1
     assert sum(len(v) for v in r["by_threshold"][15].values()) == 0
+
+
+def test_db_strings_fit_their_postgres_columns():
+    """Postgres enforces VARCHAR lengths, SQLite doesn't: a too-long stamp crashed production runs on
+    2026-12-17. Every public_source value the code can write must fit incident.public_source."""
+    from outagewatch import ai, protocol
+    from outagewatch.db import Incident
+    width = Incident.__table__.c.public_source.type.length
+    for level in protocol.LEVELS:
+        for src in ("ai", "template"):
+            assert len(src + ai.public_stamp(level, "f" * 64)) <= width, level
+    assert Incident.__table__.c.level.type.length >= max(len(x) for x in protocol.LEVELS)
+    assert Incident.__table__.c.status.type.length >= len("false_alarm")
