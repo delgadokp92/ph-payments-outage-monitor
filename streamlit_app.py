@@ -56,6 +56,10 @@ T = {  # UI text, English / Filipino
                  "QR Ph, built only from public information.",
                  "Live at hindi opisyal na monitor ng mga problema sa mga bangko, e-wallet, InstaPay, PESONet at "
                  "QR Ph sa Pilipinas, mula lamang sa pampublikong impormasyon."),
+    "intro": ("Unofficial · from public information only · not affiliated with the BSP or any institution listed. "
+              "Always confirm with your bank or e-wallet.",
+              "Hindi opisyal · mula lamang sa pampublikong impormasyon · hindi kaugnay ng BSP o ng alinmang "
+              "institusyong nakalista. Laging kumpirmahin sa iyong bangko o e-wallet."),
     "unofficial": ("Not affiliated with the Bangko Sentral ng Pilipinas (BSP) or any institution listed. "
                    "Always confirm with your bank or e-wallet's official channels.",
                    "Hindi kaugnay ng Bangko Sentral ng Pilipinas (BSP) o ng alinmang institusyong nakalista. "
@@ -160,7 +164,7 @@ T = {  # UI text, English / Filipino
     "all": ("All banks and e-wallets we track", "Lahat ng bangko at e-wallet na binabantayan namin"),
     "ok": ("No signs of problems", "Walang senyales ng problema"),
     "reports_today": ("reports in 24h", "ulat sa 24 oras"),
-    "what": ("What people report (last 24 hours)", "Ano ang inirereklamo (nakaraang 24 oras)"),
+    "what": ("What people report (24 h)", "Ano ang inirereklamo (24 oras)"),
     "news": ("In the news (last 3 days)", "Sa balita (nakaraang 3 araw)"),
     "no_news": ("No news about payment problems in the last 3 days.",
                 "Walang balita tungkol sa problema sa bayaran sa nakaraang 3 araw."),
@@ -396,7 +400,6 @@ def overview(lang, admin=False):
                 alert_card(r, lang, admin, closed=True)
 
     institutions_section(lang, ents, inc, reports, now, cov)
-    what_people_report(lang, reports)
     news_section(lang, now)
 
 
@@ -552,17 +555,17 @@ def institutions_section(lang, ents, inc, reports, now, cov=None):
 def institution_detail(lang, e, inc, reports, now, cov=None):
     mine = inc[inc.entity_id == e.id]
     with st.container(border=True):
-        if e.get("official_name") and e["official_name"] != e["name"]:
-            st.caption(e["official_name"])
         if mine.empty:
             st.markdown(f"**⚪ {e['name']}: {t('ok', lang)}**")
             st.caption(t("ok_note", lang))
-        if cov and e["id"] in cov:
-            st.caption("👀 " + coverage_note(cov[e["id"]], lang))
         else:
             icon, label = level_label(mine.iloc[0].level, lang)
             st.markdown(f"**{icon} {e['name']}: {label}**")
             st.write(mine.iloc[0].public_body_fil if lang == "fil" else mine.iloc[0].public_body_en)
+        if e.get("official_name") and e["official_name"] != e["name"]:
+            st.caption(e["official_name"])
+        if cov and e["id"] in cov:
+            st.caption("👀 " + coverage_note(cov[e["id"]], lang))
         if e.rails_source == "official" and e.rails:
             from outagewatch.institutions import RAIL_LABELS
             st.caption(f"{t('rails', lang)}: " + ", ".join(RAIL_LABELS.get(x, x) for x in e.rails.split(",")))
@@ -571,18 +574,20 @@ def institution_detail(lang, e, inc, reports, now, cov=None):
         counts = (pd.to_datetime(r.created_at) + PHT).dt.floor("h").value_counts() if not r.empty else pd.Series(dtype=int)
         df = pd.DataFrame({"hour": hours, "reports": [int(counts.get(h, 0)) for h in hours]})
         st.caption(f"{t('per_hour', lang)} · {int(df.reports.sum())} {t('reports_today', lang)}")
-        top = max(config.X_SPIKE_MIN + 2, int(df.reports.max()) + 1)
+        level = thresholds(now).get(e.id, config.X_SPIKE_MIN)  # this institution's real alert level
+        top = max(level + 2, int(df.reports.max()) + 1)
         bars = alt.Chart(df).mark_bar(color=ACCENT, cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
             x=alt.X("hour:T", title=None, axis=alt.Axis(format="%I %p", grid=False, labelAngle=0)),
             y=alt.Y("reports:Q", title=None, scale=alt.Scale(domain=[0, top]),
                     axis=alt.Axis(tickMinStep=1, gridColor="#ececec")),
             tooltip=[alt.Tooltip("hour:T", title="Hour (PHT)", format="%b %d, %I %p"), alt.Tooltip("reports:Q")],
         )
-        rule = alt.Chart(pd.DataFrame({"y": [config.X_SPIKE_MIN]})).mark_rule(
+        rule = alt.Chart(pd.DataFrame({"y": [level]})).mark_rule(
             color="#9aa3b2", strokeDash=[4, 4], strokeWidth=1).encode(y="y:Q")
-        label = alt.Chart(pd.DataFrame({"y": [config.X_SPIKE_MIN], "t": [t("alert_level", lang)]})).mark_text(
+        label = alt.Chart(pd.DataFrame({"y": [level], "t": [t("alert_level", lang)]})).mark_text(
             align="left", dx=4, dy=-6, color="#6b7385", fontSize=11).encode(y="y:Q", x=alt.value(0), text="t:N")
         st.altair_chart((bars + rule + label).properties(height=150), width="stretch")
+        what_people_report(lang, r)
         adv = q("""SELECT found_at, title, url, planned FROM advisory WHERE entity_id = :e AND outage_related
                    AND NOT is_baseline ORDER BY found_at DESC LIMIT 3""", e=int(e.id))
         for a in adv.itertuples():
@@ -590,26 +595,26 @@ def institution_detail(lang, e, inc, reports, now, cov=None):
 
 
 def what_people_report(lang, reports):
-    s = reports.symptoms[reports.symptoms != ""] if not reports.empty else pd.Series(dtype=str)
-    if s.empty:
+    """For one institution: what its problem reports say is wrong, and any payment system they name."""
+    if reports.empty:
         return
-    counts = s.str.split(",").explode().value_counts().reset_index()
-    counts.columns = ["symptom", "reports"]
-    counts["label"] = counts.symptom.map(lambda x: SYMPTOM_WORDS[lang].get(x, x))
-    st.subheader(t("what", lang))
-    st.html('<div class="ow-list">' + "".join(
-        f'<div class="ow-row"><span class="ow-name" style="font-weight:400">{html_escape(r.label)}</span>'
-        f'<span class="ow-peak"><b>{r.reports}</b></span></div>' for r in counts.itertuples()) + "</div>")
+    sy = reports.symptoms[reports.symptoms != ""].str.split(",").explode().value_counts()
     rail_words = {"instapay": "InstaPay", "pesonet": "PESONet", "qrph": "QR Ph"}
-    ch = reports.channels[reports.channels != ""].str.split(",").explode() if not reports.empty else pd.Series(dtype=str)
+    ch = reports.channels[reports.channels != ""].str.split(",").explode()
     rails = ch[ch.isin(list(rail_words))].value_counts()
+    if sy.empty and rails.empty:
+        return
+    lines = []
+    if not sy.empty:
+        lines.append(f"**{t('what', lang)}:** " + " · ".join(
+            f"{SYMPTOM_WORDS[lang].get(k, k)} {v}" for k, v in sy.items()))
     if not rails.empty:
-        st.markdown(f"**{t('rails_seen', lang)}:** " + " · ".join(f"{rail_words[k]} {v}" for k, v in rails.items()))
-    st.caption("Number of problem reports in the last 24 hours, by what people say is wrong. A payment system is "
-               "counted only when the post names it. We show counts only, "
-               "never anyone's posts or usernames." if lang == "en" else
-               "Bilang mula sa mga post na itinuring ng aming AI na problema sa serbisyo. Bilang lang ang "
-               "ipinapakita, hindi ang post o username ng sinuman.")
+        lines.append(f"**{t('rails_seen', lang)}:** " + " · ".join(f"{rail_words[k]} {v}" for k, v in rails.items()))
+    st.markdown("  \n".join(lines))
+    st.caption("A payment system is counted only when the post names it. We show counts only, never anyone's posts "
+               "or usernames." if lang == "en" else
+               "Binibilang lang ang payment system kapag binanggit ito sa post. Bilang lang ang ipinapakita, hindi "
+               "ang post o username ng sinuman.")
 
 
 def news_section(lang, now):
@@ -1087,7 +1092,7 @@ if lang == "fil":
     st.caption("🚧 Ginagawa pa ang bersyong Filipino. AI ang nagsalin ng lahat ng teksto at hindi pa ito nasusuri ng tao, "
                "linya kada linya. *(Filipino version under construction: AI-translated, not yet checked "
                "line by line.)*")
-st.caption(t("subtitle", lang) + " **" + t("unofficial", lang) + "**")
+st.caption(t("intro", lang))
 
 show_admin = st.query_params.get("admin") == "1"
 names = [t("tab_now", lang), t("tab_history", lang), t("tab_about", lang)] + \

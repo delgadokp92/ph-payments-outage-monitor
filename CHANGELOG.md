@@ -22,6 +22,13 @@ Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md)
 - "Limited coverage" moved from the rows to the tooltip and the institution's own view ("👀 Watched: …").
 - The summary says what "no problems" is based on.
 - The news heading says "last 3 days".
+- A shorter intro under the title: one line plus the disclaimer.
+
+**Your bank or e-wallet**
+- "What people report" and "Payment system named in the reports" moved here, per institution, instead of one
+  summary for all institutions.
+- The hourly chart's dashed line is the institution's own alert level.
+- Fixed: an institution with an open alert showed its details without the alert. A new test checks it.
 
 ## 2.3.0 (2026-12-17)
 

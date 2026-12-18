@@ -485,3 +485,28 @@ def test_db_strings_fit_their_postgres_columns():
             assert len(src + ai.public_stamp(level, "f" * 64)) <= width, level
     assert Incident.__table__.c.level.type.length >= max(len(x) for x in protocol.LEVELS)
     assert Incident.__table__.c.status.type.length >= len("false_alarm")
+
+
+def test_institution_view_shows_its_alert_and_coverage(aienv, monkeypatch):
+    """Picking an institution with an open alert shows the alert, its official name and what we watch."""
+    from streamlit.testing.v1 import AppTest
+    llm, x, feed, run, db = aienv
+    run()
+    quiet_week(db, 2)
+    x.n = 9
+    run()
+    with session(db) as s:
+        from outagewatch.db import Entity, Incident
+        ent = s.get(Entity, 2)
+        assert s.scalars(select(Incident).where(Incident.entity_id == 2)).first() is not None
+        name = ent.name
+    monkeypatch.setattr(config, "DATABASE_URL", db)  # the app reads config.DATABASE_URL
+    os.environ["OW_DATABASE_URL"] = db
+    try:
+        at = AppTest.from_file(str(config.ROOT / "streamlit_app.py"), default_timeout=60).run()
+        at.selectbox[0].select(name).run()
+        text = " ".join(m.value for m in at.markdown) + " ".join(c.value for c in at.caption)
+        assert not at.exception
+        assert f"{name}:" in text and "Watched:" in text
+    finally:
+        os.environ.pop("OW_DATABASE_URL", None)
