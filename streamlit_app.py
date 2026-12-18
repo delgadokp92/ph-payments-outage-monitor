@@ -63,10 +63,10 @@ T = {  # UI text, English / Filipino
     "updated": ("Updated", "Na-update"), "ago": ("ago", "ang nakalipas"),
     "alerts": ("Active alerts", "Mga aktibong alerto"),
     "summary_ok": ("No signs of problems right now", "Walang senyales ng problema ngayon"),
-    "summary_ok_sub": ("in the sources we monitor for {n} banks, e-wallets and payment systems. Some have limited "
-                       "coverage: see the list below.",
-                       "sa mga pinagmumulang binabantayan namin para sa {n} bangko, e-wallet at payment system. "
-                       "Limitado ang saklaw ng ilan: tingnan ang listahan sa ibaba."),
+    "summary_ok_sub": ("No alerts for the {n} banks, e-wallets and payment systems we track, based on posts on X, "
+                       "news and official notices.",
+                       "Walang alerto para sa {n} bangko, e-wallet at payment system na binabantayan namin, batay "
+                       "sa mga post sa X, balita at opisyal na abiso."),
     "limited": ("limited coverage", "limitado ang saklaw"),
     "activity": ("Problem reports on X, last 24 hours", "Mga ulat ng problema sa X, nakaraang 24 oras"),
     "activity_help": ("Problem reports per hour, counted from posts our AI judged to be about a real service "
@@ -102,16 +102,14 @@ T = {  # UI text, English / Filipino
     "closed": ("Closed", "Nagsara"),
     "list_help": ("Grey dot: no signs of problems in what we watch (not a guarantee that everything works) · 🟠 problem "
                   "reports or news · 🔴 confirmed by the institution. "
-                  "'Limited coverage' = we watch fewer sources for this one, so a problem may show up late. "
-                  "Hover over or tap a name to see which sources we watch.",
+                  "Hover over a name, or pick it under 'Your bank or e-wallet', to see which sources we watch for it.",
                   "Kulay-abo: walang senyales ng problema sa binabantayan namin (hindi garantiya na gumagana ang lahat) · "
                   "🟠 may ulat o balita · 🔴 kinumpirma ng institusyon. "
-                  "'Limitado ang saklaw' = mas kaunti ang binabantayan namin dito, kaya maaaring mahuli ang balita "
-                  "ng problema."),
+                  "Pumili ng pangalan sa itaas para makita kung ano ang binabantayan namin para dito."),
     "n_reports_1h": ("{n} reports in the last hour", "{n} ulat sa nakaraang oras"),
     "n_reports_1h_one": ("1 report in the last hour", "1 ulat sa nakaraang oras"),
-    "n_reports_day": ("{n} reports today", "{n} ulat ngayong araw"),
-    "n_reports_day_one": ("1 report today", "1 ulat ngayong araw"),
+    "n_reports_day": ("{n} reports in 24 h", "{n} ulat sa 24 oras"),
+    "n_reports_day_one": ("1 report in 24 h", "1 ulat sa 24 oras"),
     "n_news": ("in the news", "nasa balita"), "n_notice": ("official notice", "opisyal na abiso"),
     "web_down": ("website not responding", "hindi tumutugon ang website"),
     "none": ("No problems detected right now", "Walang nakitang problema ngayon"),
@@ -146,6 +144,10 @@ T = {  # UI text, English / Filipino
                 "you: check the official channels if you have trouble.", "Wala kaming nakikitang senyales ng problema "
                 "sa mga binabantayan namin. Hindi ito garantiya na gumagana ang lahat: tingnan ang opisyal na channels "
                 "kung may problema ka."),
+    "spark_note": ("Line: problem reports on X per hour, last 24 hours; dotted line: the alert level. Tap a name "
+                   "above (Your bank or e-wallet) for its hourly chart.",
+                   "Linya: ulat ng problema sa X kada oras, nakaraang 24 oras; tuldok-tuldok: antas ng alerto. "
+                   "Pumili ng pangalan sa itaas para sa oras-oras na chart."),
     "x_note": ("Reports are posts by members of the public on X. We don't verify them one by one.",
                "Ang mga ulat ay mga post ng publiko sa X. Hindi namin isa-isang bine-verify ang mga ito."),
     "g_official": ("Official notices and news", "Opisyal na abiso at balita"),
@@ -155,11 +157,11 @@ T = {  # UI text, English / Filipino
     "shared": ("Shared alert", "Ibinahaging alerto"),
     "not_found": ("That alert link is no longer valid.", "Hindi na wasto ang link ng alertong iyon."),
     "alert_at": ("alert at", "alerto sa"), "above": ("above alert level", "lampas sa antas ng alerto"),
-    "all": ("Everything we watch", "Lahat ng binabantayan namin"),
+    "all": ("All banks and e-wallets we track", "Lahat ng bangko at e-wallet na binabantayan namin"),
     "ok": ("No signs of problems", "Walang senyales ng problema"),
     "reports_today": ("reports in 24h", "ulat sa 24 oras"),
     "what": ("What people report (last 24 hours)", "Ano ang inirereklamo (nakaraang 24 oras)"),
-    "news": ("In the news", "Sa balita"),
+    "news": ("In the news (last 3 days)", "Sa balita (nakaraang 3 araw)"),
     "no_news": ("No news about payment problems in the last 3 days.",
                 "Walang balita tungkol sa problema sa bayaran sa nakaraang 3 araw."),
     "tab_now": ("Now", "Ngayon"), "tab_checks": ("Websites", "Mga website"),
@@ -365,7 +367,7 @@ def overview(lang, admin=False):
 
     shared_alert(lang, admin)
     cov = coverage(ents)
-    picker(lang, ents, inc, reports, now)
+    picker(lang, ents, inc, reports, now, cov)
     if not inc.empty:
         inc = inc.assign(rank=inc.level.map(lambda lv: -protocol.LEVELS.get(lv, protocol.LEVELS["user_reports"])[3]))
         groups = [("official", "📢 " + t("g_official", lang), ("confirmed_official", "in_news", "maintenance")),
@@ -393,7 +395,6 @@ def overview(lang, admin=False):
             for r in recent.itertuples():
                 alert_card(r, lang, admin, closed=True)
 
-    activity_chart(lang, ents, reports, now, cov)
     institutions_section(lang, ents, inc, reports, now, cov)
     what_people_report(lang, reports)
     news_section(lang, now)
@@ -408,7 +409,7 @@ def why(e, open_by, per_1h, per_day, lang, cov=None) -> tuple[str, str, bool]:
         thin = cov is not None and e.kind != "operator" and not (c.get("x") and c.get("notices"))
         extra = f" · {tn('n_reports_day', n_day, lang)}" if n_day else ""
         extra += f" · {t('limited', lang)}" if thin else ""
-        return "⚪", ("No signals" if lang == "en" else "Walang senyales") + extra, False
+        return "⚪", ("No alert" if lang == "en" else "Walang alerto") + extra, False
     r = open_by[e.id]
     ev = json.loads(r.evidence or "{}")
     icon, _ = level_label(r.level, lang)
@@ -453,60 +454,6 @@ def coverage_note(c: dict, lang: str) -> str:
             + ((". Missing: " if lang == "en" else ". Wala: ") + ", ".join(miss) if miss else ""))
 
 
-def activity_chart(lang, ents, reports, now, cov):
-    """Compact table: one row per institution with reports in the last 24 h, a trend line on a shared scale
-    (the top of the scale is the alert level), and the busiest hour against the alert level."""
-    k, n = sum(1 for c in cov.values() if c["x"]), len(ents)
-    st.markdown(f"**{t('activity', lang)}**", help=t("activity_help", lang).format(r=config.X_SPIKE_RATIO, k=k, n=n))
-    if reports.empty:
-        st.caption(t("no_activity", lang))
-        return
-    names = dict(zip(ents.id, ents.name))
-    hours = pd.date_range((pd.Timestamp(now) + PHT).floor("h") - pd.Timedelta(hours=23), periods=24, freq="h")
-    rows = []
-    for ent_id, r in reports.groupby("entity_id"):
-        counts = (pd.to_datetime(r.created_at) + PHT).dt.floor("h").value_counts()
-        series = [int(counts.get(h, 0)) for h in hours]
-        rows.append({"id": ent_id, "who": names.get(ent_id, "?"), "trend": series, "peak": max(series),
-                     "today": len(r)})
-    rows.sort(key=lambda x: (-x["peak"], -x["today"]))
-    thr = thresholds(now)
-    for x in rows:
-        x["thr"] = thr.get(x["id"], config.X_SPIKE_MIN)
-    top = max([config.X_SPIKE_MIN] + [x["peak"] for x in rows])
-    today_w = "today" if lang == "en" else "ngayon"
-    cap = 4 * config.X_MAX_RESULTS  # 4 searches an hour, at most X_MAX_RESULTS posts each
-
-    def spark(series: list[int], thr: int) -> str:
-        w, h = 84, 22
-        y_thr = h - 1 - min(thr, top) * (h - 2) / top
-        pts = " ".join(f"{i * w / 23:.1f},{h - 1 - v * (h - 2) / top:.1f}" for i, v in enumerate(series))
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
-               f'<line x1="0" y1="{y_thr:.1f}" x2="{w}" y2="{y_thr:.1f}" stroke="#c3c9d4" stroke-dasharray="3 3" '
-               f'stroke-width="1"/><polyline points="{pts}" fill="none" stroke="{ACCENT}" stroke-width="1.6" '
-               f'stroke-linejoin="round"/></svg>')
-        import base64  # st.html strips inline <svg>; as an image it's kept
-        return (f'<img alt="hourly reports" width="{w}" height="{h}" '
-                f'src="data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()}">')
-
-    def peak(x) -> str:
-        n = f"{x['peak']}+" if x["peak"] >= cap else str(x["peak"])
-        if x["peak"] >= x["thr"]:
-            return f'<b>{n}</b> 🟠<br><small>{t("above", lang)}</small>'
-        return f'<b>{n}</b><br><small>{t("alert_at", lang)} {x["thr"]}</small>'
-
-    body = "".join(
-        f'<div class="ow-row"><span class="ow-name">{html_escape(x["who"])}<br>'
-        f'<small class="ow-sub">{x["today"]} {today_w}</small></span>'
-        f'<span class="ow-spark">{spark(x["trend"], x["thr"])}</span>'
-        f'<span class="ow-peak">{peak(x)}</span></div>' for x in rows)
-    st.html(f'<div class="ow-list">{body}</div>')
-    st.caption(("Line: reports per hour, last 24 hours; dotted line: the alert level. Big number: reports in the "
-                "busiest hour." if lang == "en" else
-                "Linya: ulat kada oras, nakaraang 24 oras; tuldok-tuldok: antas ng alerto. Malaking numero: ulat "
-                "sa pinakamaraming oras.") + " " + t("x_note", lang))
-
-
 @st.cache_data(ttl=60)
 def thresholds(_now) -> dict[int, int]:
     """Reports in one hour each institution needs for an alert, from the same rule the collector uses."""
@@ -517,14 +464,14 @@ def thresholds(_now) -> dict[int, int]:
     return {ent: detect.alert_threshold([t_ for t_, _, _ in v], _now) for ent, v in reps.items()}
 
 
-def picker(lang, ents, inc, reports, now):
+def picker(lang, ents, inc, reports, now, cov=None):
     st.subheader(t("find", lang))
     names = sorted(n for n in ents.name if not n.startswith("InstaPay /")) + \
         [n for n in ents.name if n.startswith("InstaPay /")]
     pick = st.selectbox(t("pick", lang), names, index=None, placeholder=t("pick_ph", lang),
                         label_visibility="collapsed")
     if pick:
-        institution_detail(lang, ents[ents.name == pick].iloc[0], inc, reports, now)
+        institution_detail(lang, ents[ents.name == pick].iloc[0], inc, reports, now, cov)
 
 
 def shared_alert(lang, admin=False):
@@ -542,28 +489,67 @@ def shared_alert(lang, admin=False):
     alert_card(row, lang, admin, closed=row.status in ("resolved", "false_alarm"))
 
 
+def spark(series: list[int], thr: int, top: int) -> str:
+    """24-hour trend line as a small image (st.html strips inline <svg>); dotted line = the alert level."""
+    import base64
+    w, h = 84, 22
+    y_thr = h - 1 - min(thr, top) * (h - 2) / top
+    pts = " ".join(f"{i * w / 23:.1f},{h - 1 - v * (h - 2) / top:.1f}" for i, v in enumerate(series))
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
+           f'<line x1="0" y1="{y_thr:.1f}" x2="{w}" y2="{y_thr:.1f}" stroke="#c3c9d4" stroke-dasharray="3 3" '
+           f'stroke-width="1"/><polyline points="{pts}" fill="none" stroke="{ACCENT}" stroke-width="1.6" '
+           f'stroke-linejoin="round"/></svg>')
+    return (f'<img alt="reports per hour, last 24 hours" width="{w}" height="{h}" '
+            f'src="data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()}">')
+
+
 def institutions_section(lang, ents, inc, reports, now, cov=None):
+    """One list, one row per institution: its alert (if any), and its problem reports on X over 24 hours."""
+    st.subheader(t("all", lang), help=t("list_help", lang) + "\n\n" + t("activity_help", lang).format(
+        r=config.X_SPIKE_RATIO, k=sum(1 for c in (cov or {}).values() if c["x"]), n=len(ents)))
     open_by = {r.entity_id: r for r in inc.itertuples()}
-    per_day = reports.groupby("entity_id").size().to_dict() if not reports.empty else {}
-    hour_ago = pd.Timestamp(now - timedelta(hours=1))
-    recent = reports[pd.to_datetime(reports.created_at) >= hour_ago] if not reports.empty else reports
-    per_1h = recent.groupby("entity_id").size().to_dict() if not recent.empty else {}
+    hours = pd.date_range((pd.Timestamp(now) + PHT).floor("h") - pd.Timedelta(hours=23), periods=24, freq="h")
+    series = {}
+    for ent_id, r in (reports.groupby("entity_id") if not reports.empty else []):
+        counts = (pd.to_datetime(r.created_at) + PHT).dt.floor("h").value_counts()
+        series[ent_id] = [int(counts.get(h, 0)) for h in hours]
+    top = max([config.X_SPIKE_MIN] + [max(v) for v in series.values()])
+    thr = thresholds(now) if series else {}
+    cap = 4 * config.X_MAX_RESULTS  # 4 searches an hour, at most X_MAX_RESULTS posts each
+    per_1h = {k: v[-1] for k, v in series.items()}
+    no_alert = "No alert" if lang == "en" else "Walang alerto"
     rows = []
     for e in ents.itertuples():
-        dot, reason, bad = why(e, open_by, per_1h, per_day, lang, cov)
+        dot, reason, bad = why(e, open_by, per_1h, {}, lang, None)
+        sv = series.get(e.id)
+        n24 = sum(sv) if sv else 0
+        sub = []
+        if n24:  # rows without reports stay on one line
+            sub.append((no_alert + " · " if not bad else "") + tn("n_reports_day", n24, lang))
+            peak = max(sv)
+            if not bad and peak >= thr.get(e.id, config.X_SPIKE_MIN):
+                at = hours[sv.index(peak)].strftime("%I %p").lstrip("0")
+                n = f"{peak}+" if peak >= cap else str(peak)
+                sub.append(f"peaked at {n} at {at} (alert level)" if lang == "en" else
+                           f"pinakamarami: {n} nang {at} (antas ng alerto)")
+        right = (f'<span class="ow-why">{reason}</span>' if bad else
+                 f'<span class="ow-spark">{spark(sv, thr.get(e.id, config.X_SPIKE_MIN), top)}</span>' if n24 else
+                 f'<span class="ow-why">{no_alert}</span>')
         tip = html_escape(coverage_note(cov[e.id], lang)) if cov and e.id in cov else ""
         if getattr(e, "official_name", "") and e.official_name != e.name:
             tip = html_escape(e.official_name) + (" · " + tip if tip else "")
-        rows.append((not bad, e.name.startswith("InstaPay /"), e.name.lower(), dot, e.name, reason, bad, tip))
-    html = "".join(f'<div class="ow-row{" bad" if bad else ""}" title="{tip}">'
-                   f'{'<span class="ow-dot"></span>' if dot == "⚪" else f"<span>{dot}</span>"}'
-                   f'<span class="ow-name">{name}</span><span class="ow-why">{reason}</span></div>'
-                   for *_, dot, name, reason, bad, tip in sorted(rows))
-    st.markdown(f"**{t('all', lang)}**", help=t("list_help", lang))
-    st.html(f'<div class="ow-list">{html}</div>')
+        rows.append(((not bad, -n24, e.name.startswith("InstaPay /"), e.name.lower()),
+                     f'<div class="ow-row{" bad" if bad else ""}" title="{tip}">'
+                     + ('<span class="ow-dot"></span>' if dot == "⚪" else f"<span>{dot}</span>")
+                     + f'<span class="ow-name">{html_escape(e.name)}'
+                     + (f'<br><small class="ow-sub">{"<br>".join(sub)}</small>' if sub else "")
+                     + f"</span>{right}</div>"))
+    st.html('<div class="ow-list">' + "".join(h for _, h in sorted(rows, key=lambda x: x[0])) + "</div>")
+    if series:
+        st.caption(t("spark_note", lang) + " " + t("x_note", lang))
 
 
-def institution_detail(lang, e, inc, reports, now):
+def institution_detail(lang, e, inc, reports, now, cov=None):
     mine = inc[inc.entity_id == e.id]
     with st.container(border=True):
         if e.get("official_name") and e["official_name"] != e["name"]:
@@ -571,6 +557,8 @@ def institution_detail(lang, e, inc, reports, now):
         if mine.empty:
             st.markdown(f"**⚪ {e['name']}: {t('ok', lang)}**")
             st.caption(t("ok_note", lang))
+        if cov and e["id"] in cov:
+            st.caption("👀 " + coverage_note(cov[e["id"]], lang))
         else:
             icon, label = level_label(mine.iloc[0].level, lang)
             st.markdown(f"**{icon} {e['name']}: {label}**")

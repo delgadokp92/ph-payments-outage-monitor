@@ -7,6 +7,22 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.3.1 (2026-12-18)
+
+**One list instead of three views of the same reports**
+- "All banks and e-wallets we track" (renamed from "Everything we watch") now shows, for each institution:
+  - its alert, or "No alert"
+  - its problem reports in the last 24 hours, with a trend line
+  - when it peaked, if it reached the alert level
+- The separate "Problem reports on X" table is gone.
+
+**Plainer wording**
+- "No alert" instead of "No signals".
+- "in 24 h" instead of "today": the count is for the last 24 hours, not since midnight.
+- "Limited coverage" moved from the rows to the tooltip and the institution's own view ("👀 Watched: …").
+- The summary says what "no problems" is based on.
+- The news heading says "last 3 days".
+
 ## 2.3.0 (2026-12-17)
 
 A review of the whole page from the point of view of users, designers, data scientists, engineers, regulators, the
