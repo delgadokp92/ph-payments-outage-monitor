@@ -26,6 +26,8 @@ wording, levels or AI prompts.
 .venv/Scripts/python -m outagewatch watchdog              # exit 1 if no run finished in 60 min (hourly workflow)
 .venv/Scripts/python -m outagewatch ai-status              # AI settings + spend; never calls Claude
 .venv/Scripts/python -m outagewatch false-alarm <id> "reason"  # public correction (kept visible)
+.venv/Scripts/python -m outagewatch trial-report --day 2026-12-20  # accuracy-trial report for one PHT day (default yesterday)
+.venv/Scripts/python -m outagewatch replay --days 14 --thresholds 6,8,10  # re-run the alert rule on stored data, offline
 .venv/Scripts/python -m outagewatch institutions-import    # BSP participant-list PDFs -> institutions.csv (Claude)
 .venv/Scripts/python -m outagewatch institutions-refresh  # weekly: download lists, re-read only if changed
 .venv/Scripts/python -m outagewatch institutions-match     # suggest official_name values for targets.yaml
@@ -46,7 +48,7 @@ The design is free-tier friendly. **The collector is a one-shot command started 
 5. AI labels (`ai.run`).
 6. `detect.update_incidents`, which sets the status, the public `level` and the `evidence` JSON.
 7. AI public text (`ai.refresh_public_text`).
-8. Blank raw post text older than `OW_RETENTION_DAYS`.
+8. Retention (`OW_RETENTION_DAYS`, 30): blank raw post text, replace post ids with `"h" + sha256(id)[:31]` (and `ai_label.item_id` to match), and drop `sample_post_ids` from older trial reports.
 
 The X and AI steps are wrapped so their failures never stop uptime monitoring or detection. Hosts are fetched in parallel threads, but each host's URLs stay on one thread, so the per-host spacing holds. DB writes stay on the main thread.
 
@@ -101,12 +103,33 @@ There are two kinds of query:
 - **`official`**: built automatically from `x:` handles in `targets.yaml`, excluding retweets and replies. Handles are only added when linked from the institution's own site; never guess one. Outage-related official posts become `Advisory` rows with `target_id = NULL`.
 - **`complaint`**: one per institution in `x_queries.yaml`. They're stored as counts for spike detection (`detect.complaint_spike`), and individual people's posts are never shown on the public dashboard. Several names collide with other things on X: PNB and Union Bank with India, Maya with the first name, BDO with the accounting firm and "down payment", MariBank with Singapore. The queries work around this. A new query is enabled only after the user has watched its volume on x.com.
 
+## Releases
+
+Semver lives in `outagewatch/__init__.py`; every release gets a `CHANGELOG.md` entry and a git tag. `docs/RELEASING.md` has
+the checklist, the workflows that run on their own (GitHub disables schedules after 60 days without activity; the
+cron-job.org PAT expires) and the watchdog. Before every push to the public repo: check `git ls-files` and the diff for
+tokens and Neon hosts, and ask the owner first.
+
+## Accuracy trial (2026-12-17 to 12-31) and going public
+
+- `.github/workflows/trial.yml` runs `trial-report` and `replay --days 14` daily at 08:00 PHT (cron-job.org job 2;
+  GitHub's cron is the backup). Reports are stored in the DB; `docs/trial-log.md` records changes made during the trial.
+- The review is done locally with Claude Code on 12-31: the 14 daily reports, GitHub run history, a comparison with news,
+  a hand check of AI labels, and `replay`. It ends in a go/no-go.
+- Go-live criteria: runs arrive steadily; real outages that made the news showed up; false alarms are rare and explained;
+  labels look right; spend stays under $3/day.
+- While `OW_VIEWER_PASSWORD` is set in Streamlit Secrets, the whole app is behind a viewer password. **Going public means
+  removing it.**
+- Any public mention of the monitor (e.g. the owner's GitHub profile README) carries the standard disclaimers: unofficial,
+  public information only (no supervisory or non-public data), no individual posts, not affiliated with the BSP or any
+  tracked institution, not an official status source.
+
 ## Hosting plan (all free tiers)
 
 - **GitHub Actions** runs the collector. It's free only in a public repo. Runs can start late, and schedules are disabled after 60 days without repo activity; the dashboard warns when the last run is over 30 min old. Runners are in US datacenters, so results can differ from a check made inside the PH.
 - **Neon Postgres.** The free plan has a monthly compute-hours limit, which is why the cron runs every 15 min rather than 5.
-- **Streamlit Community Cloud** hosts the dashboard. Put `OW_DATABASE_URL` and `OW_ADMIN_PASSWORD` in the app's Secrets (see `.streamlit/secrets.toml.example`).
+- **Streamlit Community Cloud** hosts the dashboard. Put `OW_DATABASE_URL`, `OW_ADMIN_PASSWORD` and (during the trial) `OW_VIEWER_PASSWORD` in the app's Secrets (see `.streamlit/secrets.toml.example`).
   - The page layout and phone use: the page is "centered" for phones and comes in English/Filipino (`?lang=fil`).
   - The Admin tab appears with `?admin=1` and is password-protected. It shows costs, runs, X searches, AI calls, raw items with their labels, and technical incident details.
   - The public tabs never show costs, post text or usernames.
-- **Scheduling:** cron-job.org starts the workflow every 15 min via `workflow_dispatch`, using a fine-grained PAT scoped to this repo's Actions. GitHub's own cron is unreliable here and is only a backup. `ANTHROPIC_API_KEY` is a repo secret.
+- **Scheduling:** cron-job.org starts the workflow every 15 min via `workflow_dispatch`, using a fine-grained PAT scoped to this repo's Actions. GitHub's own cron is unreliable here and is only a backup. A second cron-job.org job starts `trial.yml` daily. `.github/workflows/watchdog.yml` uses GitHub's own hourly cron on purpose (it must not depend on cron-job.org) and fails, so GitHub emails the owner, when no run finished in 60 min. `ANTHROPIC_API_KEY` is a repo secret; X budgets are repo variables ($3/day, $30/month). The repo must stay public: a private repo's free Actions minutes (2,000/month) are less than the collector needs (~2,900).
