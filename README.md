@@ -18,6 +18,12 @@ Filipino, following the [public information protocol](docs/public-information-pr
 states how sure we are, never comments on any institution's financial health, and keeps a public
 correction if it turns out wrong. Rail participation comes only from the BSP's published participant lists.
 
+**How we get the BSP lists:** once a month, the program asks bsp.gov.ph for its six public participant-list PDFs
+and downloads one only if it has changed (a conditional request; unchanged files aren't sent again). These are
+direct requests for known files: we don't crawl bsp.gov.ph, follow links or read any other page, and the program
+identifies itself honestly. If the site refuses, it stops and doesn't retry. If the BSP prefers that we stop, we
+will: open an issue here, or block the program, and it stops immediately.
+
 This project is not affiliated with the Bangko Sentral ng Pilipinas, or with any bank, e-wallet or payment
 system operator.
 

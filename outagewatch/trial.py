@@ -59,7 +59,7 @@ def _failures(s: Session, start: datetime, end: datetime) -> list[dict]:
         out.append({"part": "AI", "name": "Claude", "detail": f"{ai_err} failed or rejected calls"})
     job = s.scalars(select(JobLog).where(JobLog.job == "bsp_lists").order_by(JobLog.id.desc())).first()
     if job is not None and not job.ok:
-        out.append({"part": "BSP lists", "name": "weekly refresh", "detail": job.note[:200]})
+        out.append({"part": "BSP lists", "name": "monthly refresh", "detail": job.note[:200]})
     for t in s.scalars(select(Target).where(Target.active.is_(True), Target.kind == "uptime")):
         states = [c.state for c in s.scalars(select(Check).where(Check.target_id == t.id, Check.ts < end)
                                              .order_by(Check.id.desc()).limit(8))]

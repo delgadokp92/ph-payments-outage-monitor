@@ -2,10 +2,13 @@
 
 Source of truth: the PDFs at the URLs in SOURCES (bsp.gov.ph).
 
-Weekly refresh (`python -m outagewatch institutions-refresh`, .github/workflows/institutions.yml):
-1. Download the six PDFs: one plain request each, honest user agent, no retries. A refusal stops the
-   refresh (we never work around it).
-2. Cheap checks first, no AI: a file whose SHA-256 is unchanged is skipped. If the file changed, its
+Monthly refresh (`python -m outagewatch institutions-refresh`, .github/workflows/institutions.yml):
+1. Ask for each of the six PDFs once, with an honest user agent and no retries, as a *conditional* request
+   (If-None-Match / If-Modified-Since, from the ETag / Last-Modified recorded last time). An unchanged
+   file comes back as "304 Not Modified" and is not downloaded at all. A refusal stops the refresh (we
+   never work around it).
+2. Cheap checks first, no AI: a file whose SHA-256 is unchanged is skipped (for servers that ignore
+   conditional requests). If the file changed, its
    "as of" date is read locally (pypdf). If that date isn't newer than the one on record (a re-upload
    of the same list), only the new hash is recorded.
 3. Claude reads only the lists with a newer (or unreadable) date, with a fixed JSON schema. Formats
@@ -14,8 +17,10 @@ Weekly refresh (`python -m outagewatch institutions-refresh`, .github/workflows/
    workflow commits them, and the collector reads the CSV on its next run.
 
 Note: bsp.gov.ph's robots.txt asks crawlers other than search engines to stay out. The owner decided
-(2026-12-17) that six direct downloads of these specific public files, once a week, with an honest user
-agent, are acceptable. This is the only place the project makes that exception; nothing crawls the site.
+(2026-12-17, narrowed 2026-12-20) that one conditional request for each of these six known public files,
+once a month, with an honest user agent, is acceptable: this is a fetch of published documents, not a crawl.
+It is disclosed publicly (README, About tab), and it stops on the first refusal or if the BSP asks. This is
+the only place the project makes that exception; nothing else on the site is fetched and no links are followed.
 """
 from __future__ import annotations
 
@@ -143,28 +148,56 @@ def download_lists(folder: Path | None = None, log=print) -> tuple[dict[str, str
     folder.mkdir(parents=True, exist_ok=True)
     known = {r["key"]: r for r in sources_as_of()}
     verdicts: dict[str, str] = {}
+    validators: dict[str, dict] = {}
     with httpx.Client(timeout=config.TIMEOUT_S, follow_redirects=True,
                       headers={"User-Agent": config.USER_AGENT}) as c:
         for key, label, url in SOURCES:
-            try:
-                r = c.get(url)
-            except httpx.HTTPError as e:
-                return verdicts, f"{label}: {type(e).__name__}; stopped (no retries)"
-            if r.status_code != 200 or r.content[:5] != b"%PDF-":
-                return verdicts, f"{label}: HTTP {r.status_code}, not a PDF; stopped (the site refused, not retried)"
-            (folder / local_name(url)).write_bytes(r.content)
             old = known.get(key, {})
+            cond = {}  # conditional request: an unchanged file is answered with 304 and not sent again
+            if old.get("etag"):
+                cond["If-None-Match"] = old["etag"]
+            if old.get("last_modified"):
+                cond["If-Modified-Since"] = old["last_modified"]
+            try:
+                r = c.get(url, headers=cond)
+            except httpx.HTTPError as e:
+                _save_validators(validators)
+                return verdicts, f"{label}: {type(e).__name__}; stopped (no retries)"
+            if r.status_code == 304 and old:
+                verdicts[key] = "same"
+                log(f"  {label}: same (304 Not Modified, not downloaded; on record {old.get('as_of', '-')})")
+                continue
+            if r.status_code != 200 or r.content[:5] != b"%PDF-":
+                _save_validators(validators)
+                return verdicts, f"{label}: HTTP {r.status_code}, not a PDF; stopped (the site refused, not retried)"
+            validators[key] = {"etag": r.headers.get("etag", ""), "last_modified": r.headers.get("last-modified", "")}
+            (folder / local_name(url)).write_bytes(r.content)
             if old.get("sha256") == hashlib.sha256(r.content).hexdigest():
                 verdicts[key] = "same"
             else:
                 new_d, old_d = parse_date(pdf_as_of(r.content)), parse_date(old.get("as_of", ""))
                 verdicts[key] = "same_date" if new_d and old_d and new_d <= old_d else "new"
             log(f"  {label}: {verdicts[key]} (as of {pdf_as_of(r.content) or '?'}; on record {old.get('as_of', '-')})")
+    _save_validators(validators)
     return verdicts, ""
 
 
+def _save_validators(validators: dict[str, dict]) -> None:
+    """Record each file's ETag / Last-Modified for next month's conditional request. The CSV is rewritten
+    only when a value changed, so the workflow doesn't commit a no-op."""
+    rows = sources_as_of()
+    changed = False
+    for r in rows:
+        v = validators.get(r["key"])
+        if v and (r.get("etag", ""), r.get("last_modified", "")) != (v["etag"], v["last_modified"]):
+            r.update(v)
+            changed = True
+    if changed:
+        _write_sources(rows)
+
+
 def refresh(llm, folder: Path | None = None, log=print) -> tuple[bool, str]:
-    """Weekly job. Returns (ok, summary). Claude is called only for lists with a newer date."""
+    """Monthly job. Returns (ok, summary). Claude is called only for lists with a newer date."""
     verdicts, err = download_lists(folder, log)
     if err:
         return False, "stopped: " + err
@@ -175,7 +208,7 @@ def refresh(llm, folder: Path | None = None, log=print) -> tuple[bool, str]:
         if verdicts.get(key) == "same_date" and key in rows:
             rows[key]["sha256"] = hashlib.sha256((folder / local_name(url)).read_bytes()).hexdigest()
             rehashed = True
-    if rehashed:  # untouched otherwise, so the weekly job doesn't commit a no-op
+    if rehashed:  # untouched otherwise, so the monthly job doesn't commit a no-op
         _write_sources(list(rows.values()))
     new = [k for k, v in verdicts.items() if v == "new"]
     if not new:
@@ -194,8 +227,9 @@ def import_lists(llm, folder: Path | None = None, try_official: bool = True, log
     folder = Path(folder or LIST_DIR)
     merged: dict[str, dict] = {}
     sources, missing = [], []
+    previous = {r["key"]: r for r in sources_as_of()}
     if only:
-        sources = [r for r in sources_as_of() if r["key"] not in only]
+        sources = [r for r in previous.values() if r["key"] not in only]
         if INSTITUTIONS_CSV.is_file():
             with INSTITUTIONS_CSV.open(encoding="utf-8") as f:
                 for r in csv.DictReader(f):
@@ -235,7 +269,9 @@ def import_lists(llm, folder: Path | None = None, try_official: bool = True, log
         log(f"  {label}: {len(names)} participants, as of {out['as_of'] or '?'} ({how}; ${cost(usage):.3f})"
             + (f"\n    note: {out['notes']}" if out["notes"] else ""))
         sources.append({"key": key, "rail": label, "url": url, "as_of": out["as_of"], "count": len(names),
-                        "sha256": hashlib.sha256(data).hexdigest(), "list_title": out["list_title"]})
+                        "sha256": hashlib.sha256(data).hexdigest(), "list_title": out["list_title"],
+                        "etag": previous.get(key, {}).get("etag", ""),
+                        "last_modified": previous.get(key, {}).get("last_modified", "")})
         for p in names:
             name = " ".join(p["name"].split())
             row = merged.setdefault(norm_key(name), {"name": name, "category": p["category"].strip(), "rails": []})
@@ -265,8 +301,8 @@ def _write_sources(sources: list) -> None:
     order = [k for k, _, _ in SOURCES]
     sources = sorted(sources, key=lambda r: order.index(r["key"]) if r["key"] in order else 99)
     with SOURCES_CSV.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["key", "rail", "url", "as_of", "count", "sha256", "list_title"],
-                           lineterminator="\n")
+        w = csv.DictWriter(f, fieldnames=["key", "rail", "url", "as_of", "count", "sha256", "list_title",
+                                          "etag", "last_modified"], lineterminator="\n", extrasaction="ignore")
         w.writeheader()
         w.writerows(sources)
 

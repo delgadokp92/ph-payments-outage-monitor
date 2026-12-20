@@ -417,6 +417,37 @@ def test_list_refresh_reads_only_newer_lists(tmp_path, monkeypatch):
     assert institutions.parse_date("31 October 2026") < institutions.parse_date("November 30, 2026")
 
 
+def test_list_download_is_conditional(tmp_path, monkeypatch):
+    """The monthly BSP request is conditional: a recorded ETag/Last-Modified is sent back, an unchanged file
+    (304) is not downloaded, and a changed one has its new validators recorded for next time."""
+    from outagewatch import institutions
+    monkeypatch.setattr(institutions, "SOURCES_CSV", tmp_path / "institution_sources.csv")
+    monkeypatch.setattr(institutions, "SOURCES", institutions.SOURCES[:2])
+    institutions._write_sources([
+        {"key": "instapay", "rail": "InstaPay", "url": "u1", "as_of": "31 October 2026", "count": 2, "sha256": "aaa",
+         "list_title": "t", "etag": '"v1"', "last_modified": "Fri, 31 Oct 2026 01:00:00 GMT"},
+        {"key": "pesonet", "rail": "PESONet", "url": "u2", "as_of": "31 October 2026", "count": 1, "sha256": "bbb",
+         "list_title": "t"}])
+    seen = []
+
+    def bsp(req: httpx.Request) -> httpx.Response:
+        seen.append((req.url.path, req.headers.get("if-none-match"), req.headers.get("if-modified-since")))
+        if "InstaPay" in req.url.path:
+            return httpx.Response(304)
+        return httpx.Response(200, content=b"%PDF-1.7 pesonet v2", headers={"ETag": '"p2"'})
+
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(bsp), **kw))
+    folder = tmp_path / "lists"
+    verdicts, err = institutions.download_lists(folder, log=lambda *_: None)
+    assert not err and verdicts["instapay"] == "same"
+    assert seen[0][1] == '"v1"' and seen[0][2] == "Fri, 31 Oct 2026 01:00:00 GMT"
+    assert seen[1][1] is None  # nothing recorded yet for PESONet: a plain request
+    assert not (folder / "InstaPay Participants.pdf").exists()  # 304: not downloaded
+    rows = {r["key"]: r for r in institutions.sources_as_of()}
+    assert rows["pesonet"]["etag"] == '"p2"' and rows["instapay"]["etag"] == '"v1"'
+
+
 def test_head_mode_targets_never_download(tmp_path):
     """mode: head uptime targets are checked with HEAD only; other targets still use GET."""
     from outagewatch.collect import run_once

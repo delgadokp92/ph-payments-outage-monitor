@@ -7,6 +7,14 @@ Version numbers: MAJOR.MINOR.PATCH.
 
 Each version is a git tag (`v2.1.0`). See [docs/RELEASING.md](docs/RELEASING.md).
 
+## 2.3.2 (2026-12-20)
+
+- The BSP participant lists are now checked once a month instead of weekly, with a conditional request: a file
+  that hasn't changed answers "304 Not Modified" and isn't downloaded. Validators are kept in
+  `institution_sources.csv`.
+- The README and the About tab now say how the lists are fetched (six known public files, no crawling, honest user
+  agent, stops on refusal) and that we stop if the BSP asks.
+
 ## 2.3.1 (2026-12-18)
 
 **One list instead of three views of the same reports**

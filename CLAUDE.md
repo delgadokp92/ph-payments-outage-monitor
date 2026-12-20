@@ -29,7 +29,7 @@ wording, levels or AI prompts.
 .venv/Scripts/python -m outagewatch trial-report --day 2026-12-20  # accuracy-trial report for one PHT day (default yesterday)
 .venv/Scripts/python -m outagewatch replay --days 14 --thresholds 6,8,10  # re-run the alert rule on stored data, offline
 .venv/Scripts/python -m outagewatch institutions-import    # BSP participant-list PDFs -> institutions.csv (Claude)
-.venv/Scripts/python -m outagewatch institutions-refresh  # weekly: download lists, re-read only if changed
+.venv/Scripts/python -m outagewatch institutions-refresh  # monthly: conditional download of the lists, re-read only if changed
 .venv/Scripts/python -m outagewatch institutions-match     # suggest official_name values for targets.yaml
 .venv/Scripts/streamlit run streamlit_app.py               # dashboard on :8501 (?lang=fil, ?admin=1)
 ```
@@ -73,8 +73,8 @@ The X and AI steps are wrapped so their failures never stop uptime monitoring or
 
 **Institutions** (`institutions.py`):
 - **Source:** the official BSP participant-list PDFs (InstaPay, PESONet, QR Ph P2P/P2M, Bills Pay, eGovPay).
-- **Access:** bsp.gov.ph's robots.txt disallows automated readers. The owner decided on 2026-12-17 to allow one exception: six direct downloads of these public PDFs once a week, with an honest user agent and no retries. A refusal stops the refresh. Nothing else on that site is fetched; never add a browser workaround.
-- **Weekly refresh:** `institutions-refresh`, run by `.github/workflows/institutions.yml` (Mondays 06:17 PHT). Claude re-reads the lists only when a file's hash changes; the workflow then commits the CSVs.
+- **Access:** bsp.gov.ph's robots.txt asks automated readers other than search engines to stay out. The owner allows one narrow exception (2026-12-17, narrowed 2026-12-20): one *conditional* request (If-None-Match / If-Modified-Since, validators kept in `institution_sources.csv`) for each of the six known PDFs, once a month, with an honest user agent and no retries. It is disclosed in the README and the About tab, with a promise to stop if the BSP asks. A refusal stops the refresh. Nothing else on that site is fetched and no links are followed; never add a browser workaround or raise the frequency.
+- **Monthly refresh:** `institutions-refresh`, run by `.github/workflows/institutions.yml` (the 2nd of each month, 06:17 PHT). A 304 answer means unchanged and nothing is downloaded; Claude re-reads a list only when its file changed and its as-of date is newer; the workflow then commits the CSVs.
 - **Import:** Claude extracts the names into the committed `institutions.csv` and `institution_sources.csv` (URL, file hash, the list's as-of date).
 - **Rails shown:** a tracked entity's rails come **only** from that CSV, via `official_name` in `targets.yaml`. The `rails:` keys in targets.yaml are ignored.
 

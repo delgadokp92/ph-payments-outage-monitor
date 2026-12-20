@@ -63,7 +63,7 @@ Database changes only ever add tables or columns (`db._ADDED_COLUMNS`), so older
   means don't deploy.
 - **watchdog:** hourly, on GitHub's own schedule. It fails, and GitHub emails you, when no collector run has
   finished in 60 minutes.
-- **institutions:** weekly. It refreshes the BSP lists.
+- **institutions:** monthly (the 2nd, 06:17 PHT). It refreshes the BSP lists with conditional requests.
 - **Scheduled workflows get switched off:** GitHub disables them after 60 days without repository activity.
   Push something, or re-enable them in the Actions tab, if that happens.
 - **Your cron-job.org token** (fine-grained PAT) has an expiry date. Renew it before then, or collect stops,

@@ -1,13 +1,14 @@
 name: institutions
 
-# Weekly refresh of the official BSP participant lists (InstaPay, PESONet, QR Ph, Bills Pay PH, eGovPay).
-# Downloads six PDFs once (honest user agent, no retries). Unchanged files and re-uploads with the same
+# Monthly refresh of the official BSP participant lists (InstaPay, PESONet, QR Ph, Bills Pay PH, eGovPay).
+# One conditional request per PDF (honest user agent, no retries): an unchanged file answers "304 Not
+# Modified" and isn't downloaded. Disclosed in the README and the About tab. Unchanged files and re-uploads with the same
 # "as of" date are skipped without AI; Claude reads only lists with a newer date;
 # the updated institutions.csv / institution_sources.csv are then committed, and the collector picks them
 # up on its next run. Needs the ANTHROPIC_API_KEY secret. Also runnable by hand (Actions -> Run workflow).
 on:
   schedule:
-    - cron: "17 22 * * 0"  # Sundays 22:17 UTC = Mondays 06:17 PHT
+    - cron: "17 22 1 * *"  # the 1st, 22:17 UTC = the 2nd of each month, 06:17 PHT
   workflow_dispatch: {}
 
 concurrency:

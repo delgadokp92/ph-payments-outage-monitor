@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     xr.add_argument("key")
     ii = sub.add_parser("institutions-import", help="read the BSP participant-list PDFs with Claude -> institutions.csv")
     ii.add_argument("--dir", default=None, help="folder with the downloaded PDFs (default data/bsp_lists)")
-    sub.add_parser("institutions-refresh", help="weekly: download the BSP lists; re-read with Claude only if changed")
+    sub.add_parser("institutions-refresh", help="monthly: conditional download of the BSP lists; re-read with Claude only if changed")
     tr = sub.add_parser("trial-report", help="write the accuracy-trial report for one PHT day (default: yesterday)")
     tr.add_argument("--day", help="YYYY-MM-DD (Philippine time)")
     rp = sub.add_parser("replay", help="re-run the report rule on stored data with other thresholds (offline)")

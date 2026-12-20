@@ -786,6 +786,12 @@ owners; we don't use any logos.
 
 **Rail participation** comes only from the BSP's published participant lists (InstaPay, PESONet, QR Ph,
 Bills Pay PH, eGovPay).
+
+**How we get the BSP lists:** once a month, our program asks bsp.gov.ph for these six public PDFs, and
+downloads one only if it has changed. These are direct requests for known files: we don't crawl or browse
+bsp.gov.ph, follow links, or read any other page, and the program identifies itself honestly. If the site
+refuses, the program stops and doesn't retry. If the BSP prefers that we stop, we will: open an issue on
+GitHub (link above), or block our program, and it stops immediately.
 """)
 
 
@@ -849,13 +855,13 @@ def health(now) -> tuple[pd.DataFrame, pd.DataFrame]:
 
     jobs = q("SELECT ts, ok, note FROM job_log WHERE job = 'bsp_lists' ORDER BY id DESC LIMIT 20")
     if jobs.empty:
-        add("BSP lists", "weekly refresh", 0, None, "no refresh logged yet (runs Mondays 06:17 PHT)", warn_at=99)
+        add("BSP lists", "monthly refresh", 0, None, "no refresh logged yet (runs on the 2nd, 06:17 PHT)", warn_at=99)
     else:
         good = jobs[jobs.ok.astype(bool)]
-        stale = (now - pd.Timestamp(jobs.ts.iloc[0]).to_pydatetime()).days > 8
-        add("BSP lists", "weekly refresh", _streak(list(jobs.ok.astype(bool)), lambda v: not v) + (1 if stale else 0),
+        stale = (now - pd.Timestamp(jobs.ts.iloc[0]).to_pydatetime()).days > 35
+        add("BSP lists", "monthly refresh", _streak(list(jobs.ok.astype(bool)), lambda v: not v) + (1 if stale else 0),
             good.ts.iloc[0] if not good.empty else None,
-            ("NOT RUN for over 8 days. " if stale else "") + str(jobs.note.iloc[0])[:160])
+            ("NOT RUN for over 35 days. " if stale else "") + str(jobs.note.iloc[0])[:160])
 
     ch = q("""SELECT e.name AS institution, t.label, t.kind, t.url, c.ts, c.state, c.http_status, c.detail
               FROM check_result c JOIN target t ON t.id = c.target_id JOIN entity e ON e.id = t.entity_id
